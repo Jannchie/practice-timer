@@ -1,0 +1,482 @@
+//! Command-line tool: statistics, the setup wizard, and installing the daemon.
+
+use std::collections::HashMap;
+use std::env;
+use std::fs;
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::ptr::{null, null_mut};
+use std::sync::mpsc::{channel, Receiver};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use chrono::Local;
+use practice_timer::audio::{self, Msg};
+use practice_timer::detect::{self, ChannelStats, Detector};
+use practice_timer::store::{self, fmt};
+use practice_timer::{lang, tr, tray};
+use windows_sys::Win32::System::Console::GetConsoleProcessList;
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+const APP_DIR: &str = "GuitarPracticeTimer";
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_VALUE: &str = "GuitarPracticeTimer";
+const CLI_EXE: &str = "practice-timer.exe";
+const DAEMON_EXE: &str = "practice-timerd.exe";
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn usage() -> &'static str {
+    tr!(
+        "\
+Guitar practice timer
+
+  practice-timer            show statistics
+  practice-timer setup      find the input your instrument is plugged into
+  practice-timer monitor    show the live level and whether it counts as playing
+  practice-timer devices    list input devices
+  practice-timer install    install for this user and start at login
+  practice-timer uninstall  stop and remove the autostart entry (keeps your records)",
+        "\
+吉他练习计时
+
+  practice-timer            查看统计
+  practice-timer setup      自动找出乐器接在哪个输入上
+  practice-timer monitor    实时显示电平，以及是否算作在弹奏
+  practice-timer devices    列出录音设备
+  practice-timer install    安装到当前用户，登录后自动在后台计时
+  practice-timer uninstall  停止并取消自启动（保留练习记录）"
+    )
+}
+
+fn main() {
+    let dir = store::data_dir();
+    lang::init(&store::load_config(&dir).language);
+    let args: Vec<String> = env::args().skip(1).collect();
+    let command = args.first().map_or("stats", String::as_str);
+    let assume_yes = args.iter().any(|a| a == "--yes");
+
+    let result = match command {
+        "stats" => cmd_stats(&dir),
+        "setup" => cmd_setup(&dir, assume_yes),
+        "monitor" => cmd_monitor(&dir),
+        "devices" => cmd_devices(),
+        "install" => cmd_install(&dir, assume_yes),
+        "uninstall" => cmd_uninstall(),
+        _ => {
+            println!("{}", usage());
+            Ok(())
+        }
+    };
+    if let Err(e) = &result {
+        eprintln!("{}", tr!(format!("Error: {e}"), format!("出错：{e}")));
+    }
+    // Started by double-click or from the tray menu: the console would vanish
+    // before anything could be read
+    if owns_console() {
+        print!("\n{}", tr!("Press Enter to close…", "按回车键关闭…"));
+        let _ = io::stdout().flush();
+        let _ = io::stdin().lock().read_line(&mut String::new());
+    }
+    if result.is_err() {
+        std::process::exit(1);
+    }
+}
+
+/// True when this process is the only one attached to its console, i.e. the
+/// console was created for it rather than inherited from a shell.
+fn owns_console() -> bool {
+    let mut ids = [0u32; 2];
+    unsafe { GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) == 1 }
+}
+
+fn daemon_running(dir: &Path) -> bool {
+    store::acquire_lock(dir).is_none()
+}
+
+fn cmd_stats(dir: &Path) -> Result<()> {
+    let mut segments = store::read_segments(&dir.join(store::LOG_FILE));
+    let running = daemon_running(dir);
+    // The segment the daemon is recording right now is not in the log yet
+    let open = if running { store::read_open(&dir.join(store::OPEN_FILE)) } else { None };
+    if let Some((start, end)) = open {
+        segments.push((store::to_local(start), store::to_local(end)));
+    }
+
+    let cfg = store::load_config(dir);
+    let days = store::daily_totals(&store::merge_pauses(&segments, cfg.pause_seconds));
+    let today = Local::now().date_naive();
+    if days.is_empty() {
+        println!("{}", tr!("No practice recorded yet.", "还没有练习记录。"));
+    } else {
+        println!("{}", tr!("Date            Time  Sessions", "日期            时长  次数"));
+        let skip = days.len().saturating_sub(14);
+        for (day, (seconds, count)) in days.iter().skip(skip) {
+            println!("{day}  {:>8}  {count:>4}", fmt(*seconds));
+        }
+        let week: f64 = days.iter().filter(|(d, _)| (today - **d).num_days() < 7).map(|(_, v)| v.0).sum();
+        let total: f64 = days.values().map(|v| v.0).sum();
+        let today_total = fmt(days.get(&today).map_or(0.0, |v| v.0));
+        let (week, total, count) = (fmt(week), fmt(total), days.len());
+        let unit = if count == 1 { "day" } else { "days" };
+        println!();
+        println!("{}", tr!(format!("Today        {today_total}"), format!("今天      {today_total}")));
+        println!("{}", tr!(format!("Last 7 days  {week}"), format!("最近 7 天 {week}")));
+        println!(
+            "{}",
+            tr!(format!("Total        {total} ({count} {unit})"), format!("累计      {total}（{count} 天）"))
+        );
+    }
+
+    println!();
+    let state = match (running, open, &cfg.device) {
+        (_, _, None) => {
+            tr!("not set up, run `practice-timer setup`", "未设置，请运行 practice-timer setup").to_string()
+        }
+        (true, Some((start, end)), _) => {
+            let length = fmt(end - start);
+            tr!(format!("running, current segment {length}"), format!("运行中，当前这一段已有 {length}"))
+        }
+        (true, None, _) => tr!("running", "运行中").to_string(),
+        (false, _, _) => tr!("not running", "未运行").to_string(),
+    };
+    println!("{}", tr!(format!("Background timer: {state}"), format!("后台计时：{state}")));
+    if let Some(device) = &cfg.device {
+        let input = cfg.channel;
+        println!("{}", tr!(format!("Input: {device}, input {input}"), format!("输入：{device} 第 {input} 路")));
+    }
+    println!("{}", tr!(format!("Data folder: {}", dir.display()), format!("数据目录：{}", dir.display())));
+    Ok(())
+}
+
+/// Collects levels per (device index, channel index) for `duration`, ignoring
+/// the first `skip` blocks of each device while it settles.
+fn collect(rx: &Receiver<Msg>, duration: Duration, skip: usize) -> HashMap<(usize, usize), Vec<f64>> {
+    let deadline = Instant::now() + duration;
+    let mut levels: HashMap<(usize, usize), Vec<f64>> = HashMap::new();
+    let mut seen: HashMap<usize, usize> = HashMap::new();
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        let Ok(msg) = rx.recv_timeout(left) else { break };
+        let Msg::Levels { source, db } = msg else { continue };
+        let count = seen.entry(source).or_insert(0);
+        *count += 1;
+        if *count <= skip {
+            continue;
+        }
+        for (index, level) in db.into_iter().enumerate() {
+            levels.entry((source, index)).or_default().push(level);
+        }
+    }
+    levels
+}
+
+/// Listens to every input of every device while the user first stays quiet and
+/// then plays; the input that reacts is the instrument.
+fn cmd_setup(dir: &Path, assume_yes: bool) -> Result<()> {
+    let mut cfg = store::load_config(dir);
+    let devices = audio::input_devices()?;
+    let (tx, rx) = channel();
+    let streams: Vec<cpal::Stream> = devices
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (name, _))| audio::open_stream(name, i, tx.clone()).ok())
+        .collect();
+    if streams.is_empty() {
+        return Err(tr!("no input device could be opened", "没有可以打开的录音设备").into());
+    }
+
+    println!(
+        "{}",
+        tr!(
+            "Step 1 of 2: don't play. Measuring background noise for 3 seconds…",
+            "第 1 步（共 2 步）：先不要弹。正在测量底噪，3 秒…"
+        )
+    );
+    let quiet = collect(&rx, Duration::from_millis(3500), 5);
+    println!(
+        "{}",
+        tr!(
+            "Step 2 of 2: now play! Strum or pick for 6 seconds…",
+            "第 2 步（共 2 步）：现在开始弹，随便弹 6 秒…"
+        )
+    );
+    let play = collect(&rx, Duration::from_secs(6), 0);
+    drop(streams);
+
+    let stats: Vec<ChannelStats> = play
+        .iter()
+        .filter_map(|(&(source, index), levels)| {
+            let quiet = quiet.get(&(source, index))?;
+            ChannelStats::measure(&devices[source].0, index + 1, quiet, levels, cfg.margin_db)
+        })
+        .collect();
+    let found = detect::candidates(stats);
+    let chosen = match found.len() {
+        0 => {
+            return Err(tr!(
+                "no input reacted to your playing. Check the cable, the volume knob on the \
+                 guitar and the input gain on the interface, then run setup again",
+                "没有哪一路输入对弹奏有反应。请检查连接线、吉他上的音量旋钮和声卡的输入增益，然后重新运行 setup"
+            )
+            .into())
+        }
+        1 => &found[0],
+        _ => choose(&found, assume_yes),
+    };
+
+    let (device, input) = (&chosen.device, chosen.channel);
+    let (noise, signal) = (chosen.quiet_db, chosen.signal_db);
+    println!();
+    println!(
+        "{}",
+        tr!(
+            format!("Found it: {device}, input {input} (noise {noise:.0} dB, playing {signal:.0} dB)"),
+            format!("找到了：{device} 第 {input} 路（底噪 {noise:.0} dB，弹奏 {signal:.0} dB）")
+        )
+    );
+    if signal < detect::DEFAULT_CEILING_DB {
+        println!(
+            "{}",
+            tr!(
+                "The signal is weak. Turning up the input gain on the interface makes detection more reliable.",
+                "信号偏弱。把声卡上的输入增益调高一些，检测会更可靠。"
+            )
+        );
+    }
+
+    cfg.device = Some(device.clone());
+    cfg.channel = input;
+    cfg.noise_floor_db = Some(noise);
+    cfg.signal_db = Some(signal);
+    store::save_config(dir, &cfg)?;
+
+    if daemon_running(dir) {
+        stop_daemon(dir);
+        start_daemon(dir)?;
+        println!("{}", tr!("The background timer now uses this input.", "后台计时已切换到这一路输入。"));
+    }
+    Ok(())
+}
+
+/// Several inputs reacted, for example a loopback device mirroring the
+/// interface. Lists them strongest first and lets the user pick.
+fn choose(found: &[ChannelStats], assume_yes: bool) -> &ChannelStats {
+    println!();
+    println!("{}", tr!("Several inputs reacted:", "有多路输入对弹奏有反应："));
+    for (i, s) in found.iter().enumerate() {
+        let (n, device, input, gain) = (i + 1, &s.device, s.channel, s.gain());
+        println!(
+            "{}",
+            tr!(
+                format!("  {n}. {device}, input {input} (+{gain:.0} dB while playing)"),
+                format!("  {n}. {device} 第 {input} 路（弹奏时 +{gain:.0} dB）")
+            )
+        );
+    }
+    if assume_yes {
+        return &found[0];
+    }
+    print!("{}", tr!("Which one? [1]: ", "选哪一个？[1]："));
+    let _ = io::stdout().flush();
+    let mut answer = String::new();
+    let _ = io::stdin().lock().read_line(&mut answer);
+    let picked = answer.trim().parse::<usize>().ok().filter(|n| (1..=found.len()).contains(n)).unwrap_or(1);
+    &found[picked - 1]
+}
+
+fn cmd_monitor(dir: &Path) -> Result<()> {
+    let cfg = store::load_config(dir);
+    let Some(device) = &cfg.device else {
+        return Err(tr!(
+            "not set up yet, run `practice-timer setup` first",
+            "还没有设置，请先运行 practice-timer setup"
+        )
+        .into());
+    };
+    let input = cfg.channel;
+    let index = input.max(1) - 1;
+    let (tx, rx) = channel();
+    let _stream = audio::open_stream(device, 0, tx)?;
+    println!(
+        "{}",
+        tr!(
+            format!("{device}, input {input}. Ctrl+C to stop."),
+            format!("{device} 第 {input} 路。按 Ctrl+C 结束。")
+        )
+    );
+
+    let mut detector = Detector::new(cfg.margin_db, cfg.noise_floor_db, cfg.signal_db);
+    let mut last_draw = Instant::now();
+    let (mut peak, mut sound) = (f64::MIN, false);
+    loop {
+        match rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(Msg::Levels { db, .. }) => {
+                let Some(&level) = db.get(index) else {
+                    let count = db.len();
+                    return Err(tr!(
+                        format!("the device has only {count} input(s)"),
+                        format!("设备只有 {count} 路输入")
+                    )
+                    .into());
+                };
+                peak = peak.max(level);
+                sound |= detector.feed(level);
+            }
+            Ok(Msg::Error { text, .. }) => return Err(text.into()),
+            Err(_) => return Err(tr!("no audio data for 3 seconds", "超过 3 秒没有收到音频数据").into()),
+        }
+        if last_draw.elapsed() >= Duration::from_millis(500) {
+            let state = if sound { tr!("● sound", "● 有声音") } else { tr!("○ quiet", "○ 安静  ") };
+            let threshold = detector.threshold();
+            let line = tr!(
+                format!("{state}  level {peak:>5.0} dB  threshold {threshold:>5.0} dB"),
+                format!("{state}  电平 {peak:>5.0} dB  阈值 {threshold:>5.0} dB")
+            );
+            print!("\r{line}    ");
+            io::stdout().flush()?;
+            last_draw = Instant::now();
+            (peak, sound) = (f64::MIN, false);
+        }
+    }
+}
+
+fn cmd_devices() -> Result<()> {
+    for (name, channels) in audio::input_devices()? {
+        println!("{}", tr!(format!("{name} ({channels} inputs)"), format!("{name}（{channels} 路）")));
+    }
+    Ok(())
+}
+
+fn install_dir() -> Result<PathBuf> {
+    Ok(PathBuf::from(env::var("LOCALAPPDATA")?).join(APP_DIR))
+}
+
+fn cmd_install(src: &Path, assume_yes: bool) -> Result<()> {
+    let dst = install_dir()?;
+    fs::create_dir_all(&dst)?;
+    stop_daemon(&dst);
+
+    if fs::canonicalize(src)? != fs::canonicalize(&dst)? {
+        for name in [CLI_EXE, DAEMON_EXE] {
+            fs::copy(src.join(name), dst.join(name))
+                .map_err(|e| tr!(format!("could not copy {name}: {e}"), format!("复制 {name} 失败：{e}")))?;
+        }
+    }
+    // Left behind by early versions
+    let _ = fs::remove_file(dst.join("practice-stats.cmd"));
+
+    let daemon = dst.join(DAEMON_EXE);
+    let value = format!("\"{}\"", daemon.display());
+    let registered = Command::new("reg")
+        .args(["add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", &value, "/f"])
+        .stdout(Stdio::null())
+        .status()?
+        .success();
+    if !registered {
+        return Err(tr!("could not write the autostart entry", "写入自启动项失败").into());
+    }
+    println!("{}", tr!(format!("Installed to {}", dst.display()), format!("已安装到 {}", dst.display())));
+
+    if store::load_config(&dst).device.is_none() {
+        println!();
+        if let Err(e) = cmd_setup(&dst, assume_yes) {
+            println!("{}", tr!(format!("Setup did not finish: {e}."), format!("设置没有完成：{e}。")));
+            println!(
+                "{}",
+                tr!(
+                    "Nothing is recorded until it does. Run `practice-timer setup`, or use the tray menu.",
+                    "完成之前不会记录练习。请运行 practice-timer setup，或者从托盘菜单里打开设置向导。"
+                )
+            );
+        }
+        println!();
+    }
+
+    start_daemon(&dst)?;
+    println!(
+        "{}",
+        tr!(
+            "The background timer is running and will start whenever you log in.",
+            "后台计时已启动，以后登录 Windows 时会自动运行。"
+        )
+    );
+    println!(
+        "{}",
+        tr!(
+            "Click the guitar pick in the system tray to see your statistics.",
+            "点击系统托盘里的拨片图标可以查看统计。"
+        )
+    );
+    Ok(())
+}
+
+fn cmd_uninstall() -> Result<()> {
+    let dst = install_dir()?;
+    let _ = Command::new("reg")
+        .args(["delete", RUN_KEY, "/v", RUN_VALUE, "/f"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    stop_daemon(&dst);
+    println!(
+        "{}",
+        tr!(
+            "Stopped the background timer and removed the autostart entry.",
+            "已停止后台计时并取消自启动。"
+        )
+    );
+    println!(
+        "{}",
+        tr!(
+            format!("Your practice records are kept in {}", dst.display()),
+            format!("练习记录保留在 {}", dst.display())
+        )
+    );
+    Ok(())
+}
+
+/// Asks the daemon to save and exit; kills it if it has not done so within
+/// 3 seconds. In that case the checkpoint file restores the segment in
+/// progress on the next start.
+fn stop_daemon(dir: &Path) {
+    let wait_for_exit = || {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while daemon_running(dir) && Instant::now() < deadline {
+            sleep(Duration::from_millis(100));
+        }
+        !daemon_running(dir)
+    };
+    if tray::request_quit() && wait_for_exit() {
+        return;
+    }
+    let _ = Command::new("taskkill")
+        .args(["/F", "/IM", DAEMON_EXE])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    wait_for_exit();
+}
+
+/// Starts the daemon through ShellExecute so it does not inherit this
+/// process's output handles; otherwise a caller reading our output through a
+/// pipe would wait until the daemon exits.
+fn start_daemon(dir: &Path) -> Result<()> {
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let verb = wide("open");
+    let file = wide(&dir.join(DAEMON_EXE).to_string_lossy());
+    let cwd = wide(&dir.to_string_lossy());
+    let code = unsafe {
+        ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), null(), cwd.as_ptr(), SW_SHOWNORMAL)
+    } as usize;
+    // ShellExecute convention: values above 32 mean success
+    if code <= 32 {
+        return Err(tr!(
+            format!("could not start the background timer (code {code})"),
+            format!("启动后台进程失败（代码 {code}）")
+        )
+        .into());
+    }
+    Ok(())
+}
