@@ -25,7 +25,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::recorder::{Shared, Status};
 use crate::store::{self, fmt};
-use crate::tr;
+use crate::{lang, tr};
 
 const WINDOW_CLASS: &str = "GuitarPracticeTimerTray";
 const WM_TRAY: u32 = WM_APP + 1;
@@ -37,6 +37,11 @@ const ID_DETAILS: usize = 100;
 const ID_FOLDER: usize = 101;
 const ID_EXIT: usize = 102;
 const ID_SETUP: usize = 103;
+/// Plus the index into `LANGUAGES`
+const ID_LANGUAGE: usize = 200;
+
+/// Config value and menu text; the text of "auto" is translated
+const LANGUAGES: [(&str, &str); 4] = [("auto", ""), ("en", "English"), ("zh", "简体中文"), ("ja", "日本語")];
 
 const IDLE_RGB: (u8, u8, u8) = (0x9A, 0xA0, 0xA6);
 pub const PLAYING_RGB: (u8, u8, u8) = (0xF5, 0x9E, 0x0B);
@@ -282,7 +287,8 @@ fn show_menu() {
     };
 
     let segments = store::segments_with(&dir, status.current);
-    let pause = store::load_config(&dir).pause_seconds;
+    let cfg = store::load_config(&dir);
+    let pause = cfg.pause_seconds;
     let summary = summarize(&segments, pause, Local::now().date_naive());
     let lines = menu_lines(&summary, state_label(&status, store::now()));
 
@@ -309,6 +315,14 @@ fn show_menu() {
             tr!("Run setup…", "运行设置向导…", "設定を開始…")
         };
         add(MF_STRING, ID_SETUP, setup);
+        // Destroyed together with the menu it is attached to
+        let languages = CreatePopupMenu();
+        for (i, (value, name)) in LANGUAGES.iter().enumerate() {
+            let name = if i == 0 { tr!("Same as Windows", "跟随 Windows", "Windows に合わせる") } else { name };
+            let checked = if cfg.language == *value { MF_CHECKED } else { 0 };
+            AppendMenuW(languages, MF_STRING | checked, ID_LANGUAGE + i, wide(name).as_ptr());
+        }
+        add(MF_POPUP, languages as usize, tr!("Language", "语言", "言語"));
         add(MF_STRING, ID_FOLDER, tr!("Open data folder", "打开数据目录", "データフォルダーを開く"));
         add(MF_SEPARATOR, 0, "");
         add(MF_STRING, ID_EXIT, tr!("Quit", "退出", "終了"));
@@ -339,6 +353,14 @@ fn show_menu() {
             // The command-line tool keeps its console open when started this way
             ID_SETUP => open(&dir.join(store::CLI_EXE), "setup"),
             ID_FOLDER => open(&dir, ""),
+            id if (ID_LANGUAGE..ID_LANGUAGE + LANGUAGES.len()).contains(&id) => {
+                // Read again: the setup wizard may have run while the menu was open
+                let mut cfg = store::load_config(&dir);
+                cfg.language = LANGUAGES[id - ID_LANGUAGE].0.into();
+                let _ = store::save_config(&dir, &cfg);
+                lang::init(&cfg.language);
+                refresh(false);
+            }
             ID_EXIT => {
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
             }

@@ -24,7 +24,7 @@ tar.exe -xf practice-timer-windows-x64.zip
 
 ## 使用
 
-系统托盘中会出现一个拨片图标，待机时灰色，弹奏时橙色。点击可查看时长，选择“详细统计…”打开上图的窗口（需要 WebView2，Windows 11 已自带）。
+系统托盘中会出现一个拨片图标，待机时灰色，弹奏时橙色。点击可查看时长，选择“详细统计…”打开上图的窗口（需要 WebView2，Windows 11 已自带）。界面语言也在这个菜单里切换，支持中文、英文和日文。
 
 2 分钟以内的停顿算作练习，更长的不算。不足 5 秒的声音不记录。
 
@@ -46,7 +46,6 @@ tar.exe -xf practice-timer-windows-x64.zip
 |---|---|---|
 | `pause_seconds` | `120` | 算作练习的最长停顿，对历史记录同样生效 |
 | `margin_db` | `12` | 高于底噪多少分贝视为有声音 |
-| `language` | `"auto"` | `"en"`、`"zh"`、`"ja"`，或跟随 Windows 语言 |
 | `auto_update` | `true` | 每天检查新版本，在没有弹奏时安装 |
 
 练习记录保存在 `practice_log.csv`，每行一段。

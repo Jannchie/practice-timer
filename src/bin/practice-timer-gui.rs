@@ -29,9 +29,16 @@ fn page_data(segments: &[(NaiveDateTime, NaiveDateTime)], pause: f64, today: Nai
     json!({ "locale": tr!("en", "zh-CN", "ja"), "today": today.to_string(), "days": days, "hours": hours })
 }
 
+fn title() -> &'static str {
+    tr!("Guitar practice", "吉他练习", "ギター練習")
+}
+
 fn load(dir: &Path) -> Value {
+    let cfg = store::load_config(dir);
+    // It can be changed from the tray menu while the window is open
+    lang::init(&cfg.language);
     let segments = store::segments_with(dir, store::read_open(&dir.join(store::OPEN_FILE)));
-    page_data(&segments, store::load_config(dir).pause_seconds, Local::now().date_naive())
+    page_data(&segments, cfg.pause_seconds, Local::now().date_naive())
 }
 
 /// Brings the window of an already running instance to the front.
@@ -65,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
-        .with_title(tr!("Guitar practice", "吉他练习", "ギター練習"))
+        .with_title(title())
         .with_window_classname(WINDOW_CLASS)
         .with_window_icon(icon())
         .with_inner_size(LogicalSize::new(950.0, 680.0))
@@ -86,6 +93,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let data = load(&dir);
             if data != shown {
                 let _ = webview.evaluate_script(&format!("render({data})"));
+                window.set_title(title());
                 shown = data;
             }
             *control_flow = ControlFlow::WaitUntil(Instant::now() + REFRESH);

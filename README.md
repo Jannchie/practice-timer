@@ -24,7 +24,7 @@ The installer asks you to stay quiet for 3 seconds, then play for 6, and picks t
 
 ## Use
 
-A guitar pick appears in the system tray, grey when idle and orange while you play. Click it for your totals, or choose "Detailed statistics…" for the window above, which needs WebView2 (included in Windows 11).
+A guitar pick appears in the system tray, grey when idle and orange while you play. Click it for your totals, or choose "Detailed statistics…" for the window above, which needs WebView2 (included in Windows 11). The same menu switches the language: English, Chinese or Japanese.
 
 Pauses of up to 2 minutes count as practice. Longer ones do not, and neither do sounds shorter than 5 seconds.
 
@@ -46,7 +46,6 @@ Edit `practice_config.json` in the same folder, then quit the tray app and start
 |---|---|---|
 | `pause_seconds` | `120` | Longest pause that counts as practice; also applies to past records |
 | `margin_db` | `12` | How far above the background noise counts as sound |
-| `language` | `"auto"` | `"en"`, `"zh"`, `"ja"`, or the Windows language |
 | `auto_update` | `true` | Check for a new release daily and install it while you are not playing |
 
 Records are in `practice_log.csv`, one line per stretch of playing.
