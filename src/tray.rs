@@ -38,10 +38,8 @@ const ID_FOLDER: usize = 101;
 const ID_EXIT: usize = 102;
 const ID_SETUP: usize = 103;
 
-const CLI_EXE: &str = "practice-timer.exe";
-
 const IDLE_RGB: (u8, u8, u8) = (0x9A, 0xA0, 0xA6);
-const PLAYING_RGB: (u8, u8, u8) = (0xF5, 0x9E, 0x0B);
+pub const PLAYING_RGB: (u8, u8, u8) = (0xF5, 0x9E, 0x0B);
 
 // ---------- Plain logic, no Win32 ----------
 
@@ -170,7 +168,7 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
 
-fn wide(s: &str) -> Vec<u16> {
+pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(once(0)).collect()
 }
 
@@ -273,10 +271,7 @@ fn show_menu() {
         return;
     };
 
-    let mut segments = store::read_segments(&dir.join(store::LOG_FILE));
-    if let Some((start, end)) = status.current {
-        segments.push((store::to_local(start), store::to_local(end)));
-    }
+    let segments = store::segments_with(&dir, status.current);
     let pause = store::load_config(&dir).pause_seconds;
     let summary = summarize(&segments, pause, Local::now().date_naive());
     let lines = menu_lines(&summary, state_label(&status, store::now()));
@@ -330,9 +325,9 @@ fn show_menu() {
             ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), arguments.as_ptr(), cwd.as_ptr(), SW_SHOWNORMAL);
         };
         match chosen as usize {
+            ID_DETAILS => open(&dir.join(store::GUI_EXE), ""),
             // The command-line tool keeps its console open when started this way
-            ID_DETAILS => open(&dir.join(CLI_EXE), "stats"),
-            ID_SETUP => open(&dir.join(CLI_EXE), "setup"),
+            ID_SETUP => open(&dir.join(store::CLI_EXE), "setup"),
             ID_FOLDER => open(&dir, ""),
             ID_EXIT => {
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);

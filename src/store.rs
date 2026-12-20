@@ -7,8 +7,12 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::{Local, NaiveDate, NaiveDateTime, TimeZone};
+use chrono::{Local, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
+
+pub const CLI_EXE: &str = "practice-timer.exe";
+pub const DAEMON_EXE: &str = "practice-timerd.exe";
+pub const GUI_EXE: &str = "practice-timer-gui.exe";
 
 pub const CONFIG_FILE: &str = "practice_config.json";
 pub const LOG_FILE: &str = "practice_log.csv";
@@ -121,6 +125,13 @@ pub fn read_segments(log: &Path) -> Vec<(NaiveDateTime, NaiveDateTime)> {
 
 type Span = (NaiveDateTime, NaiveDateTime);
 
+/// The logged segments plus the one in progress, which is not in the log yet.
+pub fn segments_with(dir: &Path, open: Option<(f64, f64)>) -> Vec<Span> {
+    let mut segments = read_segments(&dir.join(LOG_FILE));
+    segments.extend(open.map(|(start, end)| (to_local(start), to_local(end))));
+    segments
+}
+
 /// Joins logged segments that are at most `pause` seconds apart, so that short
 /// breaks between them count as practice.
 pub fn merge_pauses(segments: &[Span], pause: f64) -> Vec<Span> {
@@ -154,6 +165,21 @@ pub fn daily_totals(segments: &[(NaiveDateTime, NaiveDateTime)]) -> BTreeMap<Nai
         days.entry(s.date()).or_default().0 += seconds(s, end);
     }
     days
+}
+
+/// Seconds of practice in each hour of the day, over the whole history.
+pub fn hourly_totals(segments: &[Span]) -> [f64; 24] {
+    let mut hours = [0.0; 24];
+    for &(start, end) in segments {
+        let mut s = start;
+        while s < end {
+            let into_hour = TimeDelta::seconds((s.minute() * 60 + s.second()) as i64);
+            let next = (s - into_hour + TimeDelta::hours(1)).min(end);
+            hours[s.hour() as usize] += (next - s).num_milliseconds() as f64 / 1000.0;
+            s = next;
+        }
+    }
+    hours
 }
 
 pub fn fmt(seconds: f64) -> String {
@@ -244,6 +270,14 @@ mod tests {
         // An overlapping segment never shortens the one it merges into
         let nested = [(t(20, 0, 0), t(20, 10, 0)), (t(20, 2, 0), t(20, 3, 0))];
         assert_eq!(merge_pauses(&nested, 120.0), vec![(t(20, 0, 0), t(20, 10, 0))]);
+    }
+
+    #[test]
+    fn hourly_totals_split_at_the_hour_and_across_midnight() {
+        let t = |d: u32, h: u32, m: u32| NaiveDate::from_ymd_opt(2026, 12, d).unwrap().and_hms_opt(h, m, 0).unwrap();
+        let hours = hourly_totals(&[(t(6, 22, 50), t(7, 0, 10)), (t(8, 22, 0), t(8, 22, 5))]);
+        assert_eq!((hours[22], hours[23], hours[0]), (900.0, 3600.0, 600.0));
+        assert_eq!(hours.iter().sum::<f64>(), 5100.0);
     }
 
     #[test]

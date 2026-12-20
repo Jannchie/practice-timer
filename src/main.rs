@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use chrono::Local;
 use practice_timer::audio::{self, Msg};
 use practice_timer::detect::{self, ChannelStats, Detector};
-use practice_timer::store::{self, fmt};
+use practice_timer::store::{self, fmt, CLI_EXE, DAEMON_EXE, GUI_EXE};
 use practice_timer::{lang, tr, tray};
 use windows_sys::Win32::System::Console::GetConsoleProcessList;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -23,8 +23,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 const APP_DIR: &str = "GuitarPracticeTimer";
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "GuitarPracticeTimer";
-const CLI_EXE: &str = "practice-timer.exe";
-const DAEMON_EXE: &str = "practice-timerd.exe";
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -97,13 +95,10 @@ fn daemon_running(dir: &Path) -> bool {
 }
 
 fn cmd_stats(dir: &Path) -> Result<()> {
-    let mut segments = store::read_segments(&dir.join(store::LOG_FILE));
     let running = daemon_running(dir);
     // The segment the daemon is recording right now is not in the log yet
     let open = if running { store::read_open(&dir.join(store::OPEN_FILE)) } else { None };
-    if let Some((start, end)) = open {
-        segments.push((store::to_local(start), store::to_local(end)));
-    }
+    let segments = store::segments_with(dir, open);
 
     let cfg = store::load_config(dir);
     let days = store::daily_totals(&store::merge_pauses(&segments, cfg.pause_seconds));
@@ -357,9 +352,11 @@ fn cmd_install(src: &Path, assume_yes: bool) -> Result<()> {
     let dst = install_dir()?;
     fs::create_dir_all(&dst)?;
     stop_daemon(&dst);
+    // An open statistics window would keep its executable from being replaced
+    kill(GUI_EXE);
 
     if fs::canonicalize(src)? != fs::canonicalize(&dst)? {
-        for name in [CLI_EXE, DAEMON_EXE] {
+        for name in [CLI_EXE, DAEMON_EXE, GUI_EXE] {
             fs::copy(src.join(name), dst.join(name))
                 .map_err(|e| tr!(format!("could not copy {name}: {e}"), format!("复制 {name} 失败：{e}")))?;
         }
@@ -451,12 +448,16 @@ fn stop_daemon(dir: &Path) {
     if tray::request_quit() && wait_for_exit() {
         return;
     }
+    kill(DAEMON_EXE);
+    wait_for_exit();
+}
+
+fn kill(exe: &str) {
     let _ = Command::new("taskkill")
-        .args(["/F", "/IM", DAEMON_EXE])
+        .args(["/F", "/IM", exe])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    wait_for_exit();
 }
 
 /// Starts the daemon through ShellExecute so it does not inherit this

@@ -20,13 +20,13 @@ cargo build --release
 target\release\practice-timer.exe install
 ```
 
-`install` copies the two executables to `%LOCALAPPDATA%\GuitarPracticeTimer`, adds an autostart entry for the current user and runs the setup wizard. Administrator rights are not required.
+`install` copies the three executables to `%LOCALAPPDATA%\GuitarPracticeTimer`, adds an autostart entry for the current user and runs the setup wizard. Administrator rights are not required.
 
 ## Quick start
 
 The wizard has two steps: stay quiet for 3 seconds, then play for 6 seconds. It then reports the input it selected.
 
-A guitar pick now sits in the system tray; Windows may place it in the overflow area. It is grey when idle and orange while you play. Hover for today's total, click for statistics and settings.
+A guitar pick now sits in the system tray; Windows may place it in the overflow area. It is grey when idle and orange while you play. Hover for today's total, click for statistics and settings. "Detailed statistics" in the menu opens a window with a practice calendar, the last 30 days, totals by time of day and daily records. The window is drawn with WebView2, which ships with Windows 11.
 
 The same statistics are available from a terminal:
 

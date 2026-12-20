@@ -1,0 +1,167 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    color-scheme: light dark;
+    --gutter: 52px; --gap: 40px; /* shared by every section, so their edges line up */
+    --surface: #ffffff; --ink: #191919; --ink-2: #666666; --grid: #e7e7e7; --bar: #f47230;
+    --l0: #efefef; --l1: #f79f70; --l2: #ea7235; --l3: #c44d14; --l4: #7c2d06;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c; --grid: #303030; --bar: #e76624;
+      --l0: #262626; --l1: #803b11; --l2: #b04d18; --l3: #e76624; --l4: #ffac80;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    max-width: 1200px; margin: 0 auto; padding: 24px 28px; background: var(--surface); color: var(--ink);
+    font: 13px/1.4 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    font-variant-numeric: tabular-nums; cursor: default; user-select: none;
+  }
+  h2 { font-size: 14px; font-weight: 600; margin: 0 0 12px; }
+  section { margin-top: 32px; }
+  .totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--gap); }
+  .totals dt { color: var(--ink-2); }
+  .totals dd { margin: 2px 0 0; font-size: 24px; font-weight: 600; line-height: 1.2; white-space: nowrap; }
+  .totals dl { margin: 0; }
+
+  .calendar { display: grid; grid-template-columns: calc(var(--gutter) - 3px) repeat(53, minmax(0, 1fr)); gap: 3px; }
+  .calendar span { color: var(--ink-2); font-size: 11px; line-height: 13px; white-space: nowrap; align-self: center; }
+  .cell { border-radius: 2px; aspect-ratio: 1; }
+  .legend .cell { width: 13px; }
+  .legend { display: flex; gap: 14px; margin: 10px 0 0 var(--gutter); color: var(--ink-2); font-size: 11px; }
+  .legend div { display: flex; align-items: center; gap: 5px; }
+
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); }
+  .plot { position: relative; height: 150px; margin: 8px 0 22px var(--gutter); }
+  .tick { position: absolute; left: 0; right: 0; border-top: 1px solid var(--grid); }
+  .tick span { position: absolute; left: calc(-1 * var(--gutter)); transform: translateY(-50%); color: var(--ink-2); font-size: 11px; white-space: nowrap; }
+  .bars { position: absolute; inset: 0; display: flex; }
+  .slot { flex: 1; position: relative; }
+  .slot:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+  .slot i { position: absolute; bottom: 0; left: 1px; right: 1px; max-width: 24px; margin: 0 auto; background: var(--bar); border-radius: 4px 4px 0 0; }
+  .slot span { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 5px; color: var(--ink-2); font-size: 11px; white-space: nowrap; }
+
+  summary { font-size: 14px; font-weight: 600; width: max-content; }
+  table { border-collapse: collapse; margin-top: 10px; width: calc(50% - var(--gap) / 2); user-select: text; }
+  th, td { text-align: right; padding: 5px 0; border-bottom: 1px solid var(--grid); }
+  th { color: var(--ink-2); font-weight: 400; }
+  th:first-child, td:first-child { text-align: left; }
+
+  #tip {
+    position: fixed; pointer-events: none; padding: 5px 9px; border-radius: 4px;
+    background: var(--ink); color: var(--surface); font-size: 12px; white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<div class="totals" id="totals"></div>
+<section><h2 id="calendar-title"></h2><div class="calendar" id="calendar"></div><div class="legend" id="legend"></div></section>
+<section class="pair">
+  <div><h2 id="daily-title"></h2><div class="plot" id="daily"></div></div>
+  <div><h2 id="hours-title"></h2><div class="plot" id="hours"></div></div>
+</section>
+<section><details><summary id="table-title"></summary><table id="table"></table></details></section>
+<div id="tip" hidden></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const pad = (n) => String(n).padStart(2, "0");
+// Days are handled as UTC midnights so that daylight saving cannot shift them
+const parseDay = (s) => new Date(s + "T00:00:00Z");
+const key = (d) => d.toISOString().slice(0, 10);
+const addDays = (d, n) => new Date(d.getTime() + n * 86400000);
+const LEVELS = [1800, 3600, 7200]; // seconds from which a day gets one shade stronger
+const level = (s) => (s > 0 ? 1 + LEVELS.filter((min) => s >= min).length : 0);
+
+function render({ zh, today: todayKey, days, hours }) {
+  const t = (en, cn) => (zh ? cn : en);
+  const duration = (s) => {
+    const m = Math.round(s / 60), h = Math.floor(m / 60);
+    if (s > 0 && m === 0) return t("<1 min", "不到 1 分钟");
+    if (h === 0) return t(`${m} min`, `${m} 分钟`);
+    return t(`${h} h ${pad(m % 60)} min`, `${h} 小时 ${pad(m % 60)} 分`);
+  };
+  const locale = t("en", "zh-CN");
+  const dayFormat = new Intl.DateTimeFormat(locale, { timeZone: "UTC", month: "short", day: "numeric", weekday: "short" });
+  const dayLabel = (d) => dayFormat.format(d);
+  const shortDay = (d) => `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+
+  document.documentElement.lang = locale;
+  const today = parseDay(todayKey);
+  const byDay = new Map(days);
+  const secondsOn = (d) => byDay.get(key(d)) ?? 0;
+  const sum = (list) => list.reduce((a, b) => a + b, 0);
+
+  // A streak is not broken until today is over
+  let streak = 0;
+  for (let d = secondsOn(today) ? today : addDays(today, -1); secondsOn(d) > 0; d = addDays(d, -1)) streak++;
+  const week = sum([...Array(7).keys()].map((i) => secondsOn(addDays(today, -i))));
+  $("totals").innerHTML = [
+    [t("Today", "今天"), duration(secondsOn(today))],
+    [t("Last 7 days", "最近 7 天"), duration(week)],
+    [t("Total", "累计"), duration(sum(days.map((d) => d[1])))],
+    [t("Streak", "连续练习"), t(`${streak} d`, `${streak} 天`)],
+  ].map(([name, value]) => `<dl><dt>${name}</dt><dd>${value}</dd></dl>`).join("");
+
+  // Calendar: one column per week, Monday first, ending with the current week
+  $("calendar-title").textContent = t("Practice calendar", "练习日历");
+  const last = 52 * 7 + ((today.getUTCDay() + 6) % 7);
+  let cells = t(["Mon", "Wed", "Fri"], ["周一", "周三", "周五"])
+    .map((name, i) => `<span style="grid-area:${2 + i * 2}/1">${name}</span>`).join("");
+  for (let index = 0; index <= last; index++) {
+    const d = addDays(today, index - last);
+    const column = Math.floor(index / 7) + 2;
+    if (d.getUTCDate() === 1 && column < 53) {
+      cells += `<span style="grid-area:1/${column}/2/span 3">${d.toLocaleDateString(locale, { timeZone: "UTC", month: "short" })}</span>`;
+    }
+    const s = secondsOn(d);
+    cells += `<div class="cell" style="grid-area:${(index % 7) + 2}/${column};background:var(--l${level(s)})" data-tip="${dayLabel(d)} · ${s ? duration(s) : t("no practice", "没有练习")}"></div>`;
+  }
+  $("calendar").innerHTML = cells;
+  $("legend").innerHTML = t(["None", "<30 min", "30–60 min", "1–2 h", "≥2 h"], ["无", "<30 分钟", "30–60 分钟", "1–2 小时", "≥2 小时"])
+    .map((name, i) => `<div><div class="cell" style="background:var(--l${i})"></div>${name}</div>`).join("");
+
+  const bars = (id, items) => {
+    const max = Math.max(...items.map((i) => i.seconds), 600);
+    const step = [5, 10, 15, 30, 60, 120, 300, 600, 1200, 3000, 6000].map((m) => m * 60).find((s) => max / s <= 4) ?? max / 4;
+    const top = Math.ceil(max / step) * step;
+    const tick = (s) => (step < 3600 ? t(`${s / 60} min`, `${s / 60} 分钟`) : t(`${s / 3600} h`, `${s / 3600} 小时`));
+    let html = "";
+    for (let s = 0; s <= top; s += step) html += `<div class="tick" style="bottom:${(s / top) * 100}%"><span>${s ? tick(s) : 0}</span></div>`;
+    html += `<div class="bars">${items.map((i) => `<div class="slot" data-tip="${i.name} · ${duration(i.seconds)}"><i style="height:${(i.seconds / top) * 100}%"></i>${i.label ? `<span>${i.label}</span>` : ""}</div>`).join("")}</div>`;
+    $(id).innerHTML = html;
+  };
+
+  $("daily-title").textContent = t("Last 30 days", "最近 30 天");
+  bars("daily", [...Array(30).keys()].map((i) => {
+    const d = addDays(today, i - 29);
+    return { name: dayLabel(d), seconds: secondsOn(d), label: (29 - i) % 7 === 0 ? shortDay(d) : "" };
+  }));
+
+  $("hours-title").textContent = t("Total by time of day", "各时段累计");
+  bars("hours", hours.map((seconds, h) => ({ name: `${pad(h)}:00–${pad(h + 1)}:00`, seconds, label: h % 4 === 0 ? `${h}:00` : "" })));
+
+  $("table-title").textContent = t("Daily records", "每日记录");
+  $("table").innerHTML =
+    `<tr><th>${t("Date", "日期")}</th><th>${t("Time", "时长")}</th><th>${t("Sessions", "次数")}</th></tr>` +
+    [...days].reverse().map(([d, s, n]) => `<tr><td>${d}</td><td>${duration(s)}</td><td>${n}</td></tr>`).join("");
+  $("tip").hidden = true;
+}
+
+addEventListener("pointermove", (e) => {
+  const tip = $("tip"), text = e.target.closest?.("[data-tip]")?.dataset.tip;
+  tip.hidden = !text;
+  if (!text) return;
+  tip.textContent = text;
+  tip.style.left = Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 8) + "px";
+  tip.style.top = (e.clientY > 48 ? e.clientY - tip.offsetHeight - 10 : e.clientY + 18) + "px";
+});
+document.addEventListener("pointerleave", () => ($("tip").hidden = true));
+addEventListener("contextmenu", (e) => e.preventDefault());
+render(__DATA__);
+</script>
+</body>
+</html>

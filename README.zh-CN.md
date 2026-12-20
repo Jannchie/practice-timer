@@ -20,13 +20,13 @@ cargo build --release
 target\release\practice-timer.exe install
 ```
 
-`install` 将两个可执行文件复制到 `%LOCALAPPDATA%\GuitarPracticeTimer`，为当前用户添加自启动项，并运行设置向导。不需要管理员权限。
+`install` 将三个可执行文件复制到 `%LOCALAPPDATA%\GuitarPracticeTimer`，为当前用户添加自启动项，并运行设置向导。不需要管理员权限。
 
 ## 快速上手
 
 向导分两步：先保持安静 3 秒，再弹奏 6 秒，随后报告选中的输入。
 
-完成后系统托盘中出现拨片图标，Windows 可能将其放在折叠区。图标待机时为灰色，弹奏时为橙色。悬停显示当天时长，点击可查看统计和设置。
+完成后系统托盘中出现拨片图标，Windows 可能将其放在折叠区。图标待机时为灰色，弹奏时为橙色。悬停显示当天时长，点击可查看统计和设置。菜单中的“详细统计”会打开统计窗口，显示练习日历、最近 30 天、各时段累计和每日记录。窗口使用 WebView2 绘制，Windows 11 已自带。
 
 也可以在终端查看同样的统计：
 
