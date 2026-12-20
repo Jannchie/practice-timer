@@ -1,0 +1,24 @@
+# Pushing a tag such as v0.2.0 publishes that version. Installed copies look for
+# the latest release and for this zip name, see cmd_update in src/main.rs.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches Cargo.toml
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" <(tr -d '\r' < Cargo.toml)
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - run: 7z a ./practice-timer-windows-x64.zip ./target/release/practice-timer{,d,-gui}.exe ./LICENSE
+      - run: gh release create "$GITHUB_REF_NAME" practice-timer-windows-x64.zip --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

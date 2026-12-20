@@ -45,8 +45,10 @@ pub struct Config {
     pub pause_seconds: f64,
     /// Shorter segments are dropped (bumping a string, plugging the cable)
     pub min_seconds: f64,
-    /// "auto", "en" or "zh"
+    /// "auto", "en", "zh" or "ja"
     pub language: String,
+    /// Let the daemon install new releases
+    pub auto_update: bool,
 }
 
 impl Default for Config {
@@ -61,6 +63,7 @@ impl Default for Config {
             pause_seconds: 120.0,
             min_seconds: 5.0,
             language: "auto".into(),
+            auto_update: true,
         }
     }
 }

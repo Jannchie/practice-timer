@@ -66,21 +66,22 @@ pub fn summarize(segments: &[(NaiveDateTime, NaiveDateTime)], pause: f64, today:
 
 pub fn state_label(status: &Status, now: f64) -> &'static str {
     if !status.configured {
-        tr!("not set up", "未设置")
+        tr!("not set up", "未设置", "未設定")
     } else if !status.device_ok {
-        tr!("audio device not found", "未找到声卡")
+        tr!("audio device not found", "未找到声卡", "デバイスが見つかりません")
     } else if status.playing(now) {
-        tr!("playing", "弹奏中")
+        tr!("playing", "弹奏中", "演奏中")
     } else {
-        tr!("idle", "待机")
+        tr!("idle", "待机", "待機中")
     }
 }
 
 fn weekday_name(day: NaiveDate) -> &'static str {
     const EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     const ZH: [&str; 7] = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+    const JA: [&str; 7] = ["月", "火", "水", "木", "金", "土", "日"];
     let index = day.weekday().num_days_from_monday() as usize;
-    tr!(EN[index], ZH[index])
+    tr!(EN[index], ZH[index], JA[index])
 }
 
 /// The statistics rows at the top of the menu. `None` is a separator; text
@@ -90,9 +91,17 @@ pub fn menu_lines(summary: &Summary, state: &str) -> Vec<Option<String>> {
     let days = summary.day_count;
     let unit = if days == 1 { "day" } else { "days" };
     let mut lines = vec![
-        Some(tr!(format!("Today ({state})\t{today}"), format!("今天（{state}）\t{today}"))),
-        Some(tr!(format!("Last 7 days\t{week}"), format!("最近 7 天\t{week}"))),
-        Some(tr!(format!("Total ({days} {unit})\t{total}"), format!("累计（{days} 天）\t{total}"))),
+        Some(tr!(
+            format!("Today ({state})\t{today}"),
+            format!("今天（{state}）\t{today}"),
+            format!("今日（{state}）\t{today}")
+        )),
+        Some(tr!(format!("Last 7 days\t{week}"), format!("最近 7 天\t{week}"), format!("直近 7 日\t{week}"))),
+        Some(tr!(
+            format!("Total ({days} {unit})\t{total}"),
+            format!("累计（{days} 天）\t{total}"),
+            format!("累計（{days} 日）\t{total}")
+        )),
     ];
     if !summary.recent.is_empty() {
         lines.push(None);
@@ -108,7 +117,8 @@ pub fn tooltip(today_seconds: f64, state: &str) -> String {
     let time = format!("{}:{:02}", s / 3600, s % 3600 / 60);
     tr!(
         format!("Guitar practice · today {time} · {state}"),
-        format!("吉他练习 · 今天 {time} · {state}")
+        format!("吉他练习 · 今天 {time} · {state}"),
+        format!("ギター練習 · 今日 {time} · {state}")
     )
 }
 
@@ -292,16 +302,16 @@ fn show_menu() {
             }
         }
         add(MF_SEPARATOR, 0, "");
-        add(MF_STRING, ID_DETAILS, tr!("Detailed statistics…", "详细统计…"));
+        add(MF_STRING, ID_DETAILS, tr!("Detailed statistics…", "详细统计…", "詳細な統計…"));
         let setup = if status.configured {
-            tr!("Detect the input again…", "重新检测输入…")
+            tr!("Detect the input again…", "重新检测输入…", "入力を再検出…")
         } else {
-            tr!("Run setup…", "运行设置向导…")
+            tr!("Run setup…", "运行设置向导…", "設定を開始…")
         };
         add(MF_STRING, ID_SETUP, setup);
-        add(MF_STRING, ID_FOLDER, tr!("Open data folder", "打开数据目录"));
+        add(MF_STRING, ID_FOLDER, tr!("Open data folder", "打开数据目录", "データフォルダーを開く"));
         add(MF_SEPARATOR, 0, "");
-        add(MF_STRING, ID_EXIT, tr!("Quit", "退出"));
+        add(MF_STRING, ID_EXIT, tr!("Quit", "退出", "終了"));
 
         let mut point = POINT { x: 0, y: 0 };
         GetCursorPos(&mut point);

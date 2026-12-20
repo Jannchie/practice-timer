@@ -26,7 +26,7 @@ fn page_data(segments: &[(NaiveDateTime, NaiveDateTime)], pause: f64, today: Nai
     let sessions = store::merge_pauses(segments, pause);
     let hours = store::hourly_totals(&sessions);
     let days: Vec<_> = store::daily_totals(&sessions).into_iter().map(|(d, (s, n))| (d.to_string(), s, n)).collect();
-    json!({ "zh": lang::is_zh(), "today": today.to_string(), "days": days, "hours": hours })
+    json!({ "locale": tr!("en", "zh-CN", "ja"), "today": today.to_string(), "days": days, "hours": hours })
 }
 
 fn load(dir: &Path) -> Value {
@@ -65,7 +65,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
-        .with_title(tr!("Guitar practice", "吉他练习"))
+        .with_title(tr!("Guitar practice", "吉他练习", "ギター練習"))
         .with_window_classname(WINDOW_CLASS)
         .with_window_icon(icon())
         .with_inner_size(LogicalSize::new(950.0, 680.0))

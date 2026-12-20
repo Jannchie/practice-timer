@@ -21,6 +21,7 @@
     font: 13px/1.4 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
     font-variant-numeric: tabular-nums; cursor: default; user-select: none;
   }
+  :lang(ja) body { font-family: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", sans-serif; }
   h2 { font-size: 14px; font-weight: 600; margin: 0 0 12px; }
   section { margin-top: 32px; }
   .totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--gap); }
@@ -76,15 +77,14 @@ const addDays = (d, n) => new Date(d.getTime() + n * 86400000);
 const LEVELS = [1800, 3600, 7200]; // seconds from which a day gets one shade stronger
 const level = (s) => (s > 0 ? 1 + LEVELS.filter((min) => s >= min).length : 0);
 
-function render({ zh, today: todayKey, days, hours }) {
-  const t = (en, cn) => (zh ? cn : en);
+function render({ locale, today: todayKey, days, hours }) {
+  const t = (en, zh, ja) => ({ en, "zh-CN": zh, ja })[locale];
   const duration = (s) => {
     const m = Math.round(s / 60), h = Math.floor(m / 60);
-    if (s > 0 && m === 0) return t("<1 min", "不到 1 分钟");
-    if (h === 0) return t(`${m} min`, `${m} 分钟`);
-    return t(`${h} h ${pad(m % 60)} min`, `${h} 小时 ${pad(m % 60)} 分`);
+    if (s > 0 && m === 0) return t("<1 min", "不到 1 分钟", "1 分未満");
+    if (h === 0) return t(`${m} min`, `${m} 分钟`, `${m} 分`);
+    return t(`${h} h ${pad(m % 60)} min`, `${h} 小时 ${pad(m % 60)} 分`, `${h} 時間 ${pad(m % 60)} 分`);
   };
-  const locale = t("en", "zh-CN");
   const dayFormat = new Intl.DateTimeFormat(locale, { timeZone: "UTC", month: "short", day: "numeric", weekday: "short" });
   const dayLabel = (d) => dayFormat.format(d);
   const shortDay = (d) => `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
@@ -100,16 +100,16 @@ function render({ zh, today: todayKey, days, hours }) {
   for (let d = secondsOn(today) ? today : addDays(today, -1); secondsOn(d) > 0; d = addDays(d, -1)) streak++;
   const week = sum([...Array(7).keys()].map((i) => secondsOn(addDays(today, -i))));
   $("totals").innerHTML = [
-    [t("Today", "今天"), duration(secondsOn(today))],
-    [t("Last 7 days", "最近 7 天"), duration(week)],
-    [t("Total", "累计"), duration(sum(days.map((d) => d[1])))],
-    [t("Streak", "连续练习"), t(`${streak} d`, `${streak} 天`)],
+    [t("Today", "今天", "今日"), duration(secondsOn(today))],
+    [t("Last 7 days", "最近 7 天", "直近 7 日"), duration(week)],
+    [t("Total", "累计", "累計"), duration(sum(days.map((d) => d[1])))],
+    [t("Streak", "连续练习", "連続"), t(`${streak} d`, `${streak} 天`, `${streak} 日`)],
   ].map(([name, value]) => `<dl><dt>${name}</dt><dd>${value}</dd></dl>`).join("");
 
   // Calendar: one column per week, Monday first, ending with the current week
-  $("calendar-title").textContent = t("Practice calendar", "练习日历");
+  $("calendar-title").textContent = t("Practice calendar", "练习日历", "練習カレンダー");
   const last = 52 * 7 + ((today.getUTCDay() + 6) % 7);
-  let cells = t(["Mon", "Wed", "Fri"], ["周一", "周三", "周五"])
+  let cells = t(["Mon", "Wed", "Fri"], ["周一", "周三", "周五"], ["月", "水", "金"])
     .map((name, i) => `<span style="grid-area:${2 + i * 2}/1">${name}</span>`).join("");
   for (let index = 0; index <= last; index++) {
     const d = addDays(today, index - last);
@@ -118,35 +118,35 @@ function render({ zh, today: todayKey, days, hours }) {
       cells += `<span style="grid-area:1/${column}/2/span 3">${d.toLocaleDateString(locale, { timeZone: "UTC", month: "short" })}</span>`;
     }
     const s = secondsOn(d);
-    cells += `<div class="cell" style="grid-area:${(index % 7) + 2}/${column};background:var(--l${level(s)})" data-tip="${dayLabel(d)} · ${s ? duration(s) : t("no practice", "没有练习")}"></div>`;
+    cells += `<div class="cell" style="grid-area:${(index % 7) + 2}/${column};background:var(--l${level(s)})" data-tip="${dayLabel(d)} · ${s ? duration(s) : t("no practice", "没有练习", "練習なし")}"></div>`;
   }
   $("calendar").innerHTML = cells;
-  $("legend").innerHTML = t(["None", "<30 min", "30–60 min", "1–2 h", "≥2 h"], ["无", "<30 分钟", "30–60 分钟", "1–2 小时", "≥2 小时"])
+  $("legend").innerHTML = t(["None", "<30 min", "30–60 min", "1–2 h", "≥2 h"], ["无", "<30 分钟", "30–60 分钟", "1–2 小时", "≥2 小时"], ["なし", "30 分未満", "30–60 分", "1–2 時間", "2 時間以上"])
     .map((name, i) => `<div><div class="cell" style="background:var(--l${i})"></div>${name}</div>`).join("");
 
   const bars = (id, items) => {
     const max = Math.max(...items.map((i) => i.seconds), 600);
     const step = [5, 10, 15, 30, 60, 120, 300, 600, 1200, 3000, 6000].map((m) => m * 60).find((s) => max / s <= 4) ?? max / 4;
     const top = Math.ceil(max / step) * step;
-    const tick = (s) => (step < 3600 ? t(`${s / 60} min`, `${s / 60} 分钟`) : t(`${s / 3600} h`, `${s / 3600} 小时`));
+    const tick = (s) => (step < 3600 ? t(`${s / 60} min`, `${s / 60} 分钟`, `${s / 60} 分`) : t(`${s / 3600} h`, `${s / 3600} 小时`, `${s / 3600} 時間`));
     let html = "";
     for (let s = 0; s <= top; s += step) html += `<div class="tick" style="bottom:${(s / top) * 100}%"><span>${s ? tick(s) : 0}</span></div>`;
     html += `<div class="bars">${items.map((i) => `<div class="slot" data-tip="${i.name} · ${duration(i.seconds)}"><i style="height:${(i.seconds / top) * 100}%"></i>${i.label ? `<span>${i.label}</span>` : ""}</div>`).join("")}</div>`;
     $(id).innerHTML = html;
   };
 
-  $("daily-title").textContent = t("Last 30 days", "最近 30 天");
+  $("daily-title").textContent = t("Last 30 days", "最近 30 天", "直近 30 日");
   bars("daily", [...Array(30).keys()].map((i) => {
     const d = addDays(today, i - 29);
     return { name: dayLabel(d), seconds: secondsOn(d), label: (29 - i) % 7 === 0 ? shortDay(d) : "" };
   }));
 
-  $("hours-title").textContent = t("Total by time of day", "各时段累计");
+  $("hours-title").textContent = t("Total by time of day", "各时段累计", "時間帯別の累計");
   bars("hours", hours.map((seconds, h) => ({ name: `${pad(h)}:00–${pad(h + 1)}:00`, seconds, label: h % 4 === 0 ? `${h}:00` : "" })));
 
-  $("table-title").textContent = t("Daily records", "每日记录");
+  $("table-title").textContent = t("Daily records", "每日记录", "日ごとの記録");
   $("table").innerHTML =
-    `<tr><th>${t("Date", "日期")}</th><th>${t("Time", "时长")}</th><th>${t("Sessions", "次数")}</th></tr>` +
+    `<tr><th>${t("Date", "日期", "日付")}</th><th>${t("Time", "时长", "時間")}</th><th>${t("Sessions", "次数", "回数")}</th></tr>` +
     [...days].reverse().map(([d, s, n]) => `<tr><td>${d}</td><td>${duration(s)}</td><td>${n}</td></tr>`).join("");
   $("tip").hidden = true;
 }

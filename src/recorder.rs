@@ -160,7 +160,7 @@ pub fn run(dir: &Path, shared: &Shared, stop: &AtomicBool) {
         };
         let channel_index = cfg.channel.max(1) - 1;
         let mut rec = Recorder::new(&cfg, dir);
-        log.write(&format!("started: {device}, input {}", cfg.channel));
+        log.write(&format!("started {}: {device}, input {}", env!("CARGO_PKG_VERSION"), cfg.channel));
 
         while !stopped() {
             let stream = match audio::open_stream(&device, 0, tx.clone()) {
