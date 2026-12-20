@@ -425,6 +425,8 @@ fn install_dir() -> Result<PathBuf> {
 fn cmd_install(src: &Path, assume_yes: bool) -> Result<()> {
     let dst = install_dir()?;
     fs::create_dir_all(&dst)?;
+    // An update runs this from a folder without a config
+    lang::init(&store::load_config(&dst).language);
     if fs::canonicalize(src)? != fs::canonicalize(&dst)? {
         // The tool last: its version decides whether an update is still needed
         for name in [GUI_EXE, DAEMON_EXE, CLI_EXE] {

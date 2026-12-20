@@ -27,13 +27,20 @@ fn update_loop(dir: &Path, shared: &Shared) {
             continue;
         }
         last = store::now();
-        let _ = Command::new(dir.join(store::CLI_EXE))
+        // stdout is not captured: the installer keeps printing after it has
+        // stopped this process, and would fail on a closed pipe
+        let result = Command::new(dir.join(store::CLI_EXE))
             .arg("update")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)
-            .status();
+            .output();
+        let failure = match result {
+            Ok(output) if output.status.success() => continue,
+            Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            Err(e) => e.to_string(),
+        };
+        recorder::append_log(&dir.join(store::DAEMON_LOG_FILE), &format!("update failed: {failure}"));
     }
 }
 

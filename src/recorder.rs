@@ -122,9 +122,13 @@ impl DaemonLog {
             return;
         }
         self.last = text.to_string();
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&self.path) {
-            let _ = writeln!(f, "{} {text}", Local::now().format("%Y-%m-%d %H:%M:%S"));
-        }
+        append_log(&self.path, text);
+    }
+}
+
+pub fn append_log(path: &Path, text: &str) {
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{} {text}", Local::now().format("%Y-%m-%d %H:%M:%S"));
     }
 }
 
