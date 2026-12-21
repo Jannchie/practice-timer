@@ -29,6 +29,9 @@ function query(pairs: [string, string, string][]): string {
   return s ? `?${s}` : "";
 }
 
+// The label the server gives each badge, shown until another is typed
+const defaultLabel = computed(() => (metric.value === "streak" ? "Practice Streak" : "Practice Time"));
+
 const base = computed(() => `${location.origin}/u/${me.value!.handle}`);
 const url = computed(() =>
   kind.value === "badge"
@@ -38,7 +41,7 @@ const url = computed(() =>
       ])}`
     : `${base.value}/calendar.svg${query([["lang", lang.value, "en"]])}`,
 );
-const alt = computed(() => (kind.value === "badge" ? `${label.value || "Practice"}: ${METRIC_NAMES[metric.value]}` : "Practice calendar"));
+const alt = computed(() => (kind.value === "badge" ? `${label.value || defaultLabel.value}: ${METRIC_NAMES[metric.value]}` : "Practice calendar"));
 const link = "https://github.com/Jannchie/practice-timer";
 
 const markdown = computed(() => `[![${alt.value}](${url.value})](${link})`);
@@ -80,7 +83,7 @@ const html = computed(() => `<a href="${link}"><img src="${esc(url.value)}" alt=
           </div>
           <label class="field">
             <span class="field__label">Label</span>
-            <input v-model.trim="label" class="input" placeholder="Practice" maxlength="40" spellcheck="false">
+            <input v-model.trim="label" class="input" :placeholder="defaultLabel" maxlength="40" spellcheck="false">
           </label>
         </template>
 

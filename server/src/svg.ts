@@ -2,13 +2,13 @@ import { addDays, duration, lastDays, streak, total, type Stats } from "./stats.
 
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** Each badge's number, and how the badge says it. */
+/** Each badge's label, its number, and how its value says the number. */
 export const METRICS = {
-  today: { amount: (s: Stats) => duration(lastDays(s, 1)), say: (a: string) => `${a} today` },
-  week: { amount: (s: Stats) => duration(lastDays(s, 7)), say: (a: string) => `${a} this week` },
-  month: { amount: (s: Stats) => duration(lastDays(s, 30)), say: (a: string) => `${a} in 30 days` },
-  total: { amount: (s: Stats) => duration(total(s)), say: (a: string) => `${a} total` },
-  streak: { amount: (s: Stats) => String(streak(s)), say: (a: string) => `${a}-day streak` },
+  today: { label: "Practice Time", amount: (s: Stats) => duration(lastDays(s, 1)), say: (a: string) => `${a} today` },
+  week: { label: "Practice Time", amount: (s: Stats) => duration(lastDays(s, 7)), say: (a: string) => `${a}/wk` },
+  month: { label: "Practice Time", amount: (s: Stats) => duration(lastDays(s, 30)), say: (a: string) => `${a}/mo` },
+  total: { label: "Practice Time", amount: (s: Stats) => duration(total(s)), say: (a: string) => a },
+  streak: { label: "Practice Streak", amount: (s: Stats) => String(streak(s)), say: (a: string) => `${a} ${a === "1" ? "day" : "days"}` },
 } as const;
 
 export type Metric = keyof typeof METRICS;
@@ -18,7 +18,7 @@ const PICK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path 
 
 /** A shields.io endpoint document; the badge itself is drawn by a shields server. Dark label, light value. */
 export function shield(metric: Metric, stats: Stats) {
-  return { schemaVersion: 1, label: "Practice", message: METRICS[metric].say(METRICS[metric].amount(stats)), labelColor: "161618", color: "f4f4f5", logoSvg: PICK, cacheSeconds: 300 };
+  return { schemaVersion: 1, label: METRICS[metric].label, message: METRICS[metric].say(METRICS[metric].amount(stats)), labelColor: "161618", color: "f4f4f5", logoSvg: PICK, cacheSeconds: 300 };
 }
 
 const LEVELS = [1800, 3600, 7200];
