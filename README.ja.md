@@ -8,7 +8,7 @@ practice-timer は、ギターの練習時間を記録する Windows 用トレ�
 
 <sub>画像はサンプルデータです。</sub>
 
-ハムノイズ、ピックアップの切り替え、ギターの挿しっぱなしは練習時間に含まれません。測定するのは音量レベルだけで、音声は保存しません。通信は GitHub での更新確認のみです。
+ハムノイズ、ピックアップの切り替え、ギターの挿しっぱなしは練習時間に含まれません。測定するのは音量レベルだけで、音声は保存しません。統計を公開しない限り、通信は GitHub での更新確認のみです。
 
 ## インストール
 
@@ -36,7 +36,19 @@ tar.exe -xf practice-timer-windows-x64.zip
 | `practice-timer setup` | 入力を再検出（インターフェースの変更後など） |
 | `practice-timer monitor` | レベルと演奏判定をリアルタイム表示 |
 | `practice-timer update` | 最新版に今すぐ更新 |
+| `practice-timer share` | 日ごとの時間を公開（後述）。`share off` で停止し、アップロード済みのデータを削除 |
 | `practice-timer uninstall` | 停止して自動起動を解除（練習記録は残ります） |
+
+## 統計の公開
+
+トレイメニューの「統計を公開…」を選ぶと、このコンピューターが passkey または GitHub で [practice.jannchie.com](https://practice.jannchie.com) にサインインします。以降は日ごとの練習時間だけをアップロードし、サイトが README に貼れるカレンダーとバッジを生成します。
+
+```markdown
+![practice calendar](https://practice.jannchie.com/u/<ユーザー名>/calendar.svg)
+![practice this week](https://shields.jannchie.com/endpoint?url=https%3A%2F%2Fpractice.jannchie.com%2Fu%2F<ユーザー名>%2Fshield.json%3Fmetric%3Dweek)
+```
+
+複数のコンピューターから同じアカウントにアップロードできます。サイトでコンピューターやアカウントを削除すると、そのデータも削除されます。サーバーのコードは [`server/`](server) にあります。
 
 ## 設定
 

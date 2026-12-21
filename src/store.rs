@@ -49,6 +49,8 @@ pub struct Config {
     pub language: String,
     /// Let the daemon install new releases
     pub auto_update: bool,
+    /// Upload token for the statistics site; `None` while sharing is off
+    pub share_token: Option<String>,
 }
 
 impl Default for Config {
@@ -64,6 +66,7 @@ impl Default for Config {
             min_seconds: 5.0,
             language: "auto".into(),
             auto_update: true,
+            share_token: None,
         }
     }
 }
@@ -81,6 +84,13 @@ pub fn load_config(dir: &Path) -> Config {
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
+}
+
+/// A program that ships with Windows. The full path keeps a different `tar` or
+/// `curl` on PATH from being picked up.
+pub fn system_program(name: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    PathBuf::from(root).join("System32").join(name)
 }
 
 pub fn save_config(dir: &Path, cfg: &Config) -> io::Result<()> {
@@ -126,7 +136,7 @@ pub fn read_segments(log: &Path) -> Vec<(NaiveDateTime, NaiveDateTime)> {
         .collect()
 }
 
-type Span = (NaiveDateTime, NaiveDateTime);
+pub type Span = (NaiveDateTime, NaiveDateTime);
 
 /// The logged segments plus the one in progress, which is not in the log yet.
 pub fn segments_with(dir: &Path, open: Option<(f64, f64)>) -> Vec<Span> {

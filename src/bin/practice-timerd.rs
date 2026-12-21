@@ -10,23 +10,45 @@ use std::thread;
 use std::time::Duration;
 
 use practice_timer::recorder::{self, Shared};
-use practice_timer::{lang, store, tray};
+use practice_timer::{lang, share, store, tray};
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 const UPDATE_INTERVAL_SECONDS: f64 = 24.0 * 3600.0;
+/// Wait before trying an upload again, for example while offline
+const SYNC_RETRY_SECONDS: f64 = 300.0;
 
-/// Runs `practice-timer update` a minute after start and then once a day, but
-/// not while something is being played: an update restarts this process.
-fn update_loop(dir: &Path, shared: &Shared) {
-    let mut last = 0.0;
+/// Once a minute: uploads the totals when they differ from the last upload
+/// (a new segment, or a changed pause setting), if sharing is on. Runs `practice-timer update` a minute after start
+/// and then once a day, but not while something is being played: an update
+/// restarts this process.
+fn background_loop(dir: &Path, shared: &Shared) {
+    let log = |text: String| recorder::append_log(&dir.join(store::DAEMON_LOG_FILE), &text);
+    let (mut last_update, mut last_failed_upload) = (0.0, 0.0);
+    let mut uploaded = None;
     loop {
         // Short sleeps, so that time spent in standby counts
         thread::sleep(Duration::from_secs(60));
-        let ready = shared.lock().is_ok_and(|s| s.configured && !s.open);
-        if !ready || store::now() - last < UPDATE_INTERVAL_SECONDS || !store::load_config(dir).auto_update {
+        let Ok(status) = shared.lock().map(|s| s.clone()) else { continue };
+        let cfg = store::load_config(dir);
+
+        if cfg.share_token.is_some() && store::now() - last_failed_upload >= SYNC_RETRY_SECONDS {
+            let body = share::current(dir, &cfg);
+            if uploaded.as_ref() != Some(&body) {
+                match share::upload(dir, &body) {
+                    Ok(()) => uploaded = Some(body),
+                    Err(e) => {
+                        last_failed_upload = store::now();
+                        log(format!("upload failed: {e}"));
+                    }
+                }
+            }
+        }
+
+        let ready = status.configured && !status.open;
+        if !ready || store::now() - last_update < UPDATE_INTERVAL_SECONDS || !cfg.auto_update {
             continue;
         }
-        last = store::now();
+        last_update = store::now();
         // stdout is not captured: the installer keeps printing after it has
         // stopped this process, and would fail on a closed pipe
         let result = Command::new(dir.join(store::CLI_EXE))
@@ -40,7 +62,7 @@ fn update_loop(dir: &Path, shared: &Shared) {
             Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_string(),
             Err(e) => e.to_string(),
         };
-        recorder::append_log(&dir.join(store::DAEMON_LOG_FILE), &format!("update failed: {failure}"));
+        log(format!("update failed: {failure}"));
     }
 }
 
@@ -58,7 +80,7 @@ fn main() {
     });
     thread::spawn({
         let (dir, shared) = (dir.clone(), shared.clone());
-        move || update_loop(&dir, &shared)
+        move || background_loop(&dir, &shared)
     });
     tray::run(&dir, shared, stop, worker);
 }

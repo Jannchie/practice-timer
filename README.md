@@ -8,7 +8,7 @@ practice-timer is a Windows tray app that logs how long you play guitar. It list
 
 <sub>Sample data.</sub>
 
-Hum, pickup switching and a guitar left plugged in are not counted. Audio is measured, never saved. The only network traffic is the update check on GitHub.
+Hum, pickup switching and a guitar left plugged in are not counted. Audio is measured, never saved. Unless you turn on sharing, the only network traffic is the update check on GitHub.
 
 ## Install
 
@@ -36,7 +36,19 @@ The command-line tool is in `%LOCALAPPDATA%\GuitarPracticeTimer`:
 | `practice-timer setup` | Detect the input again, for example after changing interfaces |
 | `practice-timer monitor` | Show the live level and whether it counts as playing |
 | `practice-timer update` | Install the latest release now |
+| `practice-timer share` | Share daily totals, see below; `share off` stops and deletes them |
 | `practice-timer uninstall` | Stop and remove the autostart entry; records are kept |
+
+## Sharing
+
+"Share statistics…" in the tray menu signs this computer in to [practice.jannchie.com](https://practice.jannchie.com) with a passkey or GitHub. From then on it uploads the time practised per day, nothing else, and the site turns it into a calendar and badges for a README:
+
+```markdown
+![practice calendar](https://practice.jannchie.com/u/<name>/calendar.svg)
+![practice this week](https://shields.jannchie.com/endpoint?url=https%3A%2F%2Fpractice.jannchie.com%2Fu%2F<name>%2Fshield.json%3Fmetric%3Dweek)
+```
+
+Several computers can share to one account. Removing a computer, or the account, on the site deletes its data. The server is in [`server/`](server).
 
 ## Settings
 

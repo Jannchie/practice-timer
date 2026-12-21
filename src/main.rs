@@ -6,7 +6,6 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::ptr::{null, null_mut};
 use std::sync::mpsc::{channel, Receiver};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -15,10 +14,8 @@ use chrono::Local;
 use practice_timer::audio::{self, Msg};
 use practice_timer::detect::{self, ChannelStats, Detector};
 use practice_timer::store::{self, fmt, CLI_EXE, DAEMON_EXE, GUI_EXE};
-use practice_timer::{lang, tr, tray};
+use practice_timer::{lang, share, tr, tray};
 use windows_sys::Win32::System::Console::GetConsoleProcessList;
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
@@ -40,6 +37,7 @@ Guitar practice timer
   practice-timer devices    list input devices
   practice-timer install    install for this user and start at login
   practice-timer update     install the latest release
+  practice-timer share      upload daily totals for badges and a calendar (`share off` stops)
   practice-timer uninstall  stop and remove the autostart entry (keeps your records)",
         "\
 吉他练习计时
@@ -50,6 +48,7 @@ Guitar practice timer
   practice-timer devices    列出录音设备
   practice-timer install    安装到当前用户，登录后自动在后台计时
   practice-timer update     更新到最新版本
+  practice-timer share      上传每天的时长，生成徽章和日历（share off 关闭）
   practice-timer uninstall  停止并取消自启动（保留练习记录）",
         "\
 ギター練習タイマー
@@ -60,6 +59,7 @@ Guitar practice timer
   practice-timer devices    入力デバイスの一覧
   practice-timer install    現在のユーザーにインストールし、ログイン時に起動
   practice-timer update     最新版に更新
+  practice-timer share      日ごとの時間をアップロードしてバッジとカレンダーを作成（share off で停止）
   practice-timer uninstall  停止して自動起動を解除（練習記録は残ります）"
     )
 }
@@ -78,6 +78,9 @@ fn main() {
         "devices" => cmd_devices(),
         "install" => cmd_install(&dir, assume_yes),
         "update" => cmd_update(&dir),
+        "share" if args.get(1).is_some_and(|a| a == "off") => cmd_share_off(&dir),
+        "share" => cmd_share(&dir),
+        "sync" => share::sync(&dir),
         "uninstall" => cmd_uninstall(),
         _ => {
             println!("practice-timer {VERSION}\n{}", usage());
@@ -515,11 +518,9 @@ fn replace_exe(src: &Path, dst: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Runs a program that ships with Windows and returns its output. The full path
-/// keeps a different `tar` or `curl` on PATH from being picked up.
+/// Runs a program that ships with Windows and returns its output.
 fn system_tool(name: &str, args: &[&str]) -> Result<String> {
-    let path = PathBuf::from(env::var("SystemRoot")?).join("System32").join(name);
-    let output = Command::new(path).args(args).stdin(Stdio::null()).output()?;
+    let output = Command::new(store::system_program(name)).args(args).stdin(Stdio::null()).output()?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().into());
     }
@@ -591,6 +592,45 @@ fn install_release(version: &str, staging: &Path) -> Result<()> {
     Ok(())
 }
 
+fn cmd_share(dir: &Path) -> Result<()> {
+    if store::load_config(dir).share_token.is_none() {
+        println!(
+            "{}",
+            tr!(
+                "Only the time practised per day is uploaded, and anyone can see it on the site.",
+                "只上传每天的练习时长，网站上任何人都能看到。",
+                "アップロードするのは日ごとの練習時間だけで、サイト上で誰でも閲覧できます。"
+            )
+        );
+        share::link(dir)?;
+    }
+    share::sync(dir)?;
+    let page = format!("{}/me", share::server());
+    println!(
+        "{}",
+        tr!(
+            format!("Shared. The calendar and badges for a README are at {page}"),
+            format!("已公开。可放进 README 的日历和徽章在 {page}"),
+            format!("公開しました。README 用のカレンダーとバッジ: {page}")
+        )
+    );
+    share::open(&page);
+    Ok(())
+}
+
+fn cmd_share_off(dir: &Path) -> Result<()> {
+    share::unlink(dir)?;
+    println!(
+        "{}",
+        tr!(
+            "Sharing is off, and this computer's data was deleted from the site.",
+            "已关闭公开统计，这台电脑的数据已从网站删除。",
+            "公開統計をオフにし、このコンピューターのデータをサイトから削除しました。"
+        )
+    );
+    Ok(())
+}
+
 fn cmd_uninstall() -> Result<()> {
     let dst = install_dir()?;
     let _ = Command::new("reg")
@@ -648,14 +688,7 @@ fn kill(exe: &str) {
 /// process's output handles; otherwise a caller reading our output through a
 /// pipe would wait until the daemon exits.
 fn start_daemon(dir: &Path) -> Result<()> {
-    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-    let verb = wide("open");
-    let file = wide(&dir.join(DAEMON_EXE).to_string_lossy());
-    let cwd = wide(&dir.to_string_lossy());
-    let code = unsafe {
-        ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), null(), cwd.as_ptr(), SW_SHOWNORMAL)
-    } as usize;
-    // ShellExecute convention: values above 32 mean success
+    let code = tray::shell_open(&dir.join(DAEMON_EXE).to_string_lossy(), "", Some(dir));
     if code <= 32 {
         return Err(tr!(
             format!("could not start the background timer (code {code})"),

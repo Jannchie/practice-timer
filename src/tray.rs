@@ -37,6 +37,7 @@ const ID_DETAILS: usize = 100;
 const ID_FOLDER: usize = 101;
 const ID_EXIT: usize = 102;
 const ID_SETUP: usize = 103;
+const ID_SHARE: usize = 104;
 /// Plus the index into `LANGUAGES`
 const ID_LANGUAGE: usize = 200;
 
@@ -183,6 +184,15 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
 
+/// Opens a file, folder, program or URL the way Explorer would. Returns the
+/// ShellExecute code: above 32 means success.
+pub fn shell_open(file: &str, arguments: &str, cwd: Option<&Path>) -> usize {
+    let (verb, file, arguments) = (wide("open"), wide(file), wide(arguments));
+    let cwd = cwd.map(|c| wide(&c.to_string_lossy()));
+    let cwd_ptr = cwd.as_ref().map_or(null(), |c| c.as_ptr());
+    unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), arguments.as_ptr(), cwd_ptr, SW_SHOWNORMAL) as usize }
+}
+
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(once(0)).collect()
 }
@@ -323,6 +333,7 @@ fn show_menu() {
             AppendMenuW(languages, MF_STRING | checked, ID_LANGUAGE + i, wide(name).as_ptr());
         }
         add(MF_POPUP, languages as usize, tr!("Language", "语言", "言語"));
+        add(MF_STRING, ID_SHARE, tr!("Share statistics…", "公开统计…", "統計を公開…"));
         add(MF_STRING, ID_FOLDER, tr!("Open data folder", "打开数据目录", "データフォルダーを開く"));
         add(MF_SEPARATOR, 0, "");
         add(MF_STRING, ID_EXIT, tr!("Quit", "退出", "終了"));
@@ -344,14 +355,15 @@ fn show_menu() {
         DestroyMenu(menu);
 
         let open = |path: &Path, arguments: &str| {
-            let (verb, file) = (wide("open"), wide(&path.to_string_lossy()));
-            let (arguments, cwd) = (wide(arguments), wide(&dir.to_string_lossy()));
-            ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), arguments.as_ptr(), cwd.as_ptr(), SW_SHOWNORMAL);
+            shell_open(&path.to_string_lossy(), arguments, Some(&dir));
         };
         match chosen as usize {
             ID_DETAILS => open(&dir.join(store::GUI_EXE), ""),
             // The command-line tool keeps its console open when started this way
             ID_SETUP => open(&dir.join(store::CLI_EXE), "setup"),
+            // Signed in: the site has the links; otherwise sign in from a console
+            ID_SHARE if cfg.share_token.is_some() => crate::share::open(&format!("{}/me", crate::share::server())),
+            ID_SHARE => open(&dir.join(store::CLI_EXE), "share"),
             ID_FOLDER => open(&dir, ""),
             id if (ID_LANGUAGE..ID_LANGUAGE + LANGUAGES.len()).contains(&id) => {
                 // Read again: the setup wizard may have run while the menu was open
