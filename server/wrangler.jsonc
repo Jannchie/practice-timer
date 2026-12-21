@@ -6,6 +6,8 @@
   // Better Auth uses AsyncLocalStorage
   "compatibility_flags": ["nodejs_compat"],
   "routes": [{ "pattern": "practice.jannchie.com", "custom_domain": true }],
+  // The web app, built by `pnpm build`; the Worker answers the API and the images
+  "assets": { "directory": "./dist", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/u/*"] },
   "vars": { "BASE_URL": "https://practice.jannchie.com" },
   "d1_databases": [{ "binding": "DB", "database_name": "practice", "database_id": "8320e308-99ee-49b2-8e11-2d9e65345756", "migrations_dir": "migrations" }],
   // Secrets, set with `wrangler secret put`: BETTER_AUTH_SECRET, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET

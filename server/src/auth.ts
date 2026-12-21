@@ -13,8 +13,9 @@ export interface Env {
 /** The desktop app's client id in the device authorization flow. */
 const DESKTOP_CLIENT = "practice-timer";
 
-/** Lowercase letters, digits and inner hyphens, as on GitHub. */
-export const HANDLE = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+import { HANDLE } from "./handle.ts";
+
+export { HANDLE };
 
 export async function handleTaken(db: D1Database, handle: string): Promise<boolean> {
   return (await db.prepare("SELECT 1 FROM user WHERE handle = ?").bind(handle).first()) !== null;

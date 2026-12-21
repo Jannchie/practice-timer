@@ -1,13 +1,12 @@
 import { createAuth, HANDLE, handleTaken, type Env } from "./auth.ts";
-import { escape, page, SIGN_IN_SCRIPT, signInForm } from "./pages.ts";
 import { loadStats } from "./stats.ts";
 import { calendar, METRICS, shield, type Metric } from "./svg.ts";
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
 const MAX_DAYS = 20_000;
-/** Draws the badges from this server's endpoint JSON */
-const SHIELDS = "https://shields.jannchie.com";
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const SHIELDS = "https://shields.jannchie.com";
+const SHIELD_PARAMS = ["style", "label", "color", "label_color"];
 
 async function sha256(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -40,6 +39,17 @@ export default {
     const db = env.DB;
 
     // ---------- Public images ----------
+    // /u/<handle>/<metric>.svg is a badge: shields.jannchie.com draws it from
+    // shield.json, and its look (style, label) is passed on to it
+    const badge = path.match(/^\/u\/([a-z0-9-]+)\/([a-z]+)\.svg$/);
+    if (badge && badge[2] in METRICS && request.method === "GET") {
+      const data = new URL(`/u/${badge[1]}/shield.json?metric=${badge[2]}`, url.origin);
+      const render = new URL("/endpoint", SHIELDS);
+      for (const [key, value] of url.searchParams) if (SHIELD_PARAMS.includes(key)) render.searchParams.set(key, value);
+      render.searchParams.set("url", data.href);
+      return new Response(null, { status: 302, headers: { location: render.href, "cache-control": "public, max-age=300" } });
+    }
+
     const image = path.match(/^\/u\/([a-z0-9-]+)\/(shield\.json|calendar\.svg)$/);
     if (image && request.method === "GET") {
       const [, handle, kind] = image;
@@ -124,7 +134,7 @@ export default {
       return json({ ok: true });
     }
 
-    // ---------- Website ----------
+    // ---------- Web app (the pages themselves are static assets) ----------
     if (path.startsWith("/api/handle/")) {
       const handle = path.slice("/api/handle/".length);
       return json({ available: HANDLE.test(handle) && !(await handleTaken(db, handle)) });
@@ -133,96 +143,36 @@ export default {
     const hasGitHub = !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
     const current = await auth.api.getSession({ headers: request.headers });
 
-    if (path === "/me/devices/remove" && request.method === "POST") {
-      if (!current || !sameOrigin(request, env)) return new Response("forbidden", { status: 403 });
-      const form = await request.formData();
-      await db.prepare(`DELETE FROM upload_device WHERE id = ? AND userId = ?`).bind(String(form.get("id")), current.user.id).run();
-      return Response.redirect(`${env.BASE_URL}/me`, 303);
-    }
-
-    if (path === "/device") {
-      const code = (url.searchParams.get("user_code") ?? "").toUpperCase();
-      if (!current) {
-        return page("Connect the app", `<h1>Connect the practice timer</h1><p class="muted">Sign in to let this computer upload its practice totals.</p>${signInForm(hasGitHub)}`, SIGN_IN_SCRIPT);
-      }
-      // Claims the code for this account, which approving it requires
-      const verified = await auth.api.deviceVerify({ query: { user_code: code }, headers: request.headers }).catch(() => null);
-      if (verified?.status !== "pending") {
-        return page("Connect the app", `<h1>Connect the practice timer</h1><p>This code is not valid any more. Start again from the app.</p>`);
-      }
+    if (path === "/api/me" && request.method === "GET") {
+      if (!current) return json({ hasGitHub, user: null });
+      const userId = current.user.id;
       const handle = (current.user as { handle?: string }).handle ?? "";
-      return page(
-        "Connect the app",
-        `<h1>Connect the practice timer</h1>
-<p>Allow the computer showing the code <code>${escape(code)}</code> to upload practice totals to <b>@${escape(handle)}</b>?</p>
-<p class="muted">It uploads time per day only. You can remove it later on your page.</p>
-<div class="row"><button class="primary" id="allow">Allow</button><button id="deny">Deny</button></div><p class="error" id="error"></p>`,
-        `const code = ${JSON.stringify(code)};
-$("allow").onclick = run(async () => {
-  await api("/device/approve", { userCode: code }); document.body.innerHTML = "<h1>Connected</h1><p>You can close this page and return to the app.</p>"; });
-$("deny").onclick = run(async () => {
-  await api("/device/deny", { userCode: code }); document.body.innerHTML = "<h1>Denied</h1><p>You can close this page.</p>"; });`,
-      );
-    }
-
-    if (path === "/me") {
-      if (!current) return Response.redirect(`${env.BASE_URL}/`, 302);
-      const user = current.user as typeof current.user & { handle: string };
-      const base = `${env.BASE_URL}/u/${user.handle}`;
-      const [{ results: devices }, accounts, passkeys] = await Promise.all([
-        db.prepare(`SELECT id, name, uploadedAt FROM upload_device WHERE userId = ? ORDER BY createdAt`).bind(user.id).all<{ id: string; name: string; uploadedAt: number | null }>(),
-        db.prepare(`SELECT providerId FROM account WHERE userId = ?`).bind(user.id).all<{ providerId: string }>(),
-        db.prepare(`SELECT COUNT(*) AS n FROM passkey WHERE userId = ?`).bind(user.id).first<number>("n"),
-      ]);
-      const linkedGitHub = accounts.results.some((a) => a.providerId === "github");
-      const embeds = [
-        ["Calendar", `${base}/calendar.svg`],
-        ...(["week", "total", "streak"] as const).map((m) => [
-          `Badge: ${METRICS[m].label}`,
-          `${SHIELDS}/endpoint?url=${encodeURIComponent(`${base}/shield.json?metric=${m}`)}`,
+      const [[devices, github, passkeys], stats] = await Promise.all([
+        db.batch<Record<string, unknown>>([
+        db.prepare(`SELECT id, name, uploadedAt FROM upload_device WHERE userId = ? ORDER BY createdAt`).bind(userId),
+        db.prepare(`SELECT 1 FROM account WHERE userId = ? AND providerId = 'github'`).bind(userId),
+        db.prepare(`SELECT COUNT(*) AS n FROM passkey WHERE userId = ?`).bind(userId),
         ]),
-      ]
-        .map(([name, src]) => `<p><b>${name}</b></p><img src="${escape(src)}" alt="${name}"><pre>![${name}](${escape(src)})</pre>`)
-        .join("");
-      const deviceRows = devices.length
-        ? `<table>${devices
-            .map(
-              (d) => `<tr><td>${escape(d.name)} <span class="muted">· ${d.uploadedAt ? `last upload ${new Date(d.uploadedAt).toISOString().slice(0, 10)}` : "no upload yet"}</span></td>
-<td><form method="post" action="/me/devices/remove"><input type="hidden" name="id" value="${escape(d.id)}"><button class="danger">Remove</button></form></td></tr>`,
-            )
-            .join("")}</table>`
-        : `<p class="muted">None yet. In the practice timer's tray menu, choose "Share statistics…".</p>`;
-      return page(
-        `@${user.handle}`,
-        `<h1>@${escape(user.handle)}</h1>
-<p class="muted">Paste these into a README, such as your GitHub profile. Badges are drawn by <a href="${SHIELDS}/docs">${SHIELDS.slice(8)}</a>, so its options work, such as <code>&amp;style=for-the-badge</code>; <code>metric</code> is today, week, month, total or streak.</p>
-${embeds}
-<h2>Computers</h2>${deviceRows}
-<h2>Sign-in methods</h2>
-<div class="row"><span>${passkeys ?? 0} passkey${passkeys === 1 ? "" : "s"}</span><button id="addkey">Add a passkey</button></div>
-${hasGitHub ? `<p class="row" style="margin-top:12px">${linkedGitHub ? "GitHub is linked." : `<button id="link">Link GitHub</button>`}</p>` : ""}
-<p class="error" id="error"></p>
-<h2>Account</h2>
-<div class="row"><button id="signout">Sign out</button><button class="danger" id="delete">Delete account and data</button></div>`,
-        `$("addkey").onclick = run(async () => { await createPasskey(); location.reload(); });
-$("link") && ($("link").onclick = run(() => github("/link-social")));
-$("signout").onclick = run(async () => { await api("/sign-out", {}); location.href = "/"; });
-$("delete").onclick = run(async () => {
-  if (!confirm("Delete your account and all uploaded practice data? This cannot be undone.")) return;
-  await api("/delete-user", {}); location.href = "/";
-});`,
-      );
+        loadStats(db, handle),
+      ]);
+      return json({
+        hasGitHub,
+        user: {
+          handle,
+          // The number each badge shows, for the overview; null before a computer is connected
+          stats: stats && devices.results.length > 0 ? Object.fromEntries(Object.entries(METRICS).map(([key, m]) => [key, m.amount(stats)])) : null,
+          devices: devices.results,
+          github: github.results.length > 0,
+          passkeys: passkeys.results[0]?.n ?? 0,
+        },
+      });
     }
 
-    if (path === "/") {
-      if (current) return Response.redirect(`${env.BASE_URL}/me`, 302);
-      return page(
-        "Practice",
-        `<h1>Practice</h1>
-<p>Share the practice time recorded by <a href="https://github.com/Jannchie/practice-timer">practice-timer</a> as badges and a calendar you can embed in a README.</p>
-${signInForm(hasGitHub)}`,
-        SIGN_IN_SCRIPT,
-      );
+    if (path === "/api/me/devices/remove" && request.method === "POST") {
+      if (!current || !sameOrigin(request, env)) return json({ error: "forbidden" }, 403);
+      const { id } = await request.json<{ id?: string }>().catch(() => ({ id: undefined }));
+      await db.prepare(`DELETE FROM upload_device WHERE id = ? AND userId = ?`).bind(String(id), current.user.id).run();
+      return json({ ok: true });
     }
 
     return new Response("not found", { status: 404 });

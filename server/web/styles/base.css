@@ -1,0 +1,76 @@
+@font-face {
+  font-family: "Berkeley Mono";
+  src: url("https://cdn.jannchie.com/fonts/variants/BerkeleyMono-Regular.woff2") format("woff2");
+  font-display: swap;
+}
+
+:root {
+  --font-mono: "Berkeley Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  /* The column every page in the shell keeps: the panel grows with the window, the content does not */
+  --page-max: 64rem;
+  --page-gutter: max(var(--page-pad), calc((100% - var(--page-max)) / 2));
+}
+
+.page > .page-header,
+.page > .page-body {
+  padding-inline: var(--page-gutter);
+}
+
+/* Pages outside the shell (sign-in, device approval): one card a little above the middle */
+.bare {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  min-height: 100dvh;
+  padding: calc(1.5rem + env(safe-area-inset-top, 0px)) var(--page-pad) calc(1.5rem + env(safe-area-inset-bottom, 0px));
+  background: var(--surface);
+}
+
+.bare::after {
+  flex: 0 1 12vh;
+  content: "";
+}
+
+.bare__card {
+  display: grid;
+  gap: 1.25rem;
+  width: 100%;
+  max-width: 24rem;
+  padding: 1.5rem;
+}
+
+.bare__brand {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.bare__mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--radius-md);
+  background: var(--fill);
+  font-size: 1.0625rem;
+}
+
+.bare__form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.bare__submit {
+  height: 2.25rem;
+}
+
+.bare__foot {
+  font-size: 0.8125rem;
+  color: var(--text-3);
+}

@@ -12,4 +12,6 @@ if (-not (pnpm exec wrangler secret list | Select-String BETTER_AUTH_SECRET)) {
   $bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
   [Convert]::ToBase64String($bytes) | pnpm exec wrangler secret put BETTER_AUTH_SECRET
 }
+pnpm build
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
 pnpm exec wrangler deploy

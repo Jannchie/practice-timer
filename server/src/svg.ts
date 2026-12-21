@@ -1,19 +1,24 @@
-import { escape } from "./pages.ts";
 import { addDays, duration, lastDays, streak, total, type Stats } from "./stats.ts";
 
+const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** Each badge's number, and how the badge says it. */
 export const METRICS = {
-  today: { label: "today", value: (s: Stats) => duration(lastDays(s, 1)) },
-  week: { label: "this week", value: (s: Stats) => duration(lastDays(s, 7)) },
-  month: { label: "last 30 days", value: (s: Stats) => duration(lastDays(s, 30)) },
-  total: { label: "total", value: (s: Stats) => duration(total(s)) },
-  streak: { label: "streak", value: (s: Stats) => `${streak(s)} ${streak(s) === 1 ? "day" : "days"}` },
+  today: { amount: (s: Stats) => duration(lastDays(s, 1)), say: (a: string) => `${a} today` },
+  week: { amount: (s: Stats) => duration(lastDays(s, 7)), say: (a: string) => `${a} this week` },
+  month: { amount: (s: Stats) => duration(lastDays(s, 30)), say: (a: string) => `${a} in 30 days` },
+  total: { amount: (s: Stats) => duration(total(s)), say: (a: string) => `${a} total` },
+  streak: { amount: (s: Stats) => String(streak(s)), say: (a: string) => `${a}-day streak` },
 } as const;
 
 export type Metric = keyof typeof METRICS;
 
-/** A shields.io endpoint document; the badge itself is drawn by a shields server. */
+// A guitar pick, from @jannchie/iconify-json (fill-bold), white on the dark label
+const PICK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#fff" d="M5.25 14.84c-.49-1.09-.93-2.19-1.29-3.32-.16-.48-.28-.97-.4-1.46a10.69 10.69 0 01-.3-2.72A4.71 4.71 0 015 3.86 7.54 7.54 0 017.52 2.53a14.28 14.28 0 013.9-.62 16.13 16.13 0 014.37.42 8.5 8.5 0 012.75 1.18 4.95 4.95 0 011.92 2.4 5.22 5.22 0 01.28 2.14c-.03.38-.07.76-.13 1.13-.1.67-.27 1.32-.45 1.96a28.34 28.34 0 01-3.79 7.85c-.19.26-.38.52-.58.78a10.19 10.19 0 01-1.86 1.88 3.85 3.85 0 01-1.38.68 2.52 2.52 0 01-1.68-.2A5.65 5.65 0 019.38 21.07c-.24-.24-.48-.48-.7-.74-.52-.57-.98-1.21-1.4-1.85-.76-1.17-1.43-2.39-2.03-3.64z"/></svg>`;
+
+/** A shields.io endpoint document; the badge itself is drawn by a shields server. Dark label, light value. */
 export function shield(metric: Metric, stats: Stats) {
-  return { schemaVersion: 1, label: `practice ${METRICS[metric].label}`, message: METRICS[metric].value(stats), color: "e76624" };
+  return { schemaVersion: 1, label: "Practice", message: METRICS[metric].say(METRICS[metric].amount(stats)), labelColor: "161618", color: "f4f4f5", logoSvg: PICK, cacheSeconds: 300 };
 }
 
 const LEVELS = [1800, 3600, 7200];
