@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "practice",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Better Auth uses AsyncLocalStorage
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [{ "pattern": "practice.jannchie.com", "custom_domain": true }],
+  "vars": { "BASE_URL": "https://practice.jannchie.com" },
+  "d1_databases": [{ "binding": "DB", "database_name": "practice", "database_id": "8320e308-99ee-49b2-8e11-2d9e65345756", "migrations_dir": "migrations" }],
+  // Secrets, set with `wrangler secret put`: BETTER_AUTH_SECRET, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET
+}
