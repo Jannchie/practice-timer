@@ -37,7 +37,10 @@ export function authOptions(env: Omit<Env, "DB">, db: D1Database) {
     user: {
       additionalFields: {
         // The name in public addresses, /u/<handle>/…
-        handle: { type: "string", required: true, unique: true, input: false },
+        // Not required here: Better Auth drops server-owned fields from the
+        // GitHub profile and would then reject the sign-up. The create hook
+        // below always sets it, and the column is NOT NULL.
+        handle: { type: "string", required: false, unique: true, input: false },
       },
       deleteUser: { enabled: true },
     },
@@ -51,7 +54,8 @@ export function authOptions(env: Omit<Env, "DB">, db: D1Database) {
             github: {
               clientId: env.GITHUB_CLIENT_ID,
               clientSecret: env.GITHUB_CLIENT_SECRET,
-              mapProfileToUser: (profile) => ({ handle: profile.login }),
+              // The create hook takes the handle from the name: the GitHub login
+              mapProfileToUser: (profile) => ({ name: profile.login }),
             },
           }
         : {},
@@ -59,8 +63,8 @@ export function authOptions(env: Omit<Env, "DB">, db: D1Database) {
       user: {
         create: {
           before: async (user) => {
-            const wanted = (user as { handle?: string }).handle ?? user.name;
-            return { data: { ...user, handle: await freeHandle(db, wanted) } };
+            const { handle } = user as { handle?: string };
+            return { data: { ...user, handle: handle ?? (await freeHandle(db, user.name)) } };
           },
         },
       },
