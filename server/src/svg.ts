@@ -16,9 +16,20 @@ export type Metric = keyof typeof METRICS;
 // A guitar pick, from @jannchie/iconify-json (fill-bold), white on the dark label
 const PICK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#fff" d="M5.25 14.84c-.49-1.09-.93-2.19-1.29-3.32-.16-.48-.28-.97-.4-1.46a10.69 10.69 0 01-.3-2.72A4.71 4.71 0 015 3.86 7.54 7.54 0 017.52 2.53a14.28 14.28 0 013.9-.62 16.13 16.13 0 014.37.42 8.5 8.5 0 012.75 1.18 4.95 4.95 0 011.92 2.4 5.22 5.22 0 01.28 2.14c-.03.38-.07.76-.13 1.13-.1.67-.27 1.32-.45 1.96a28.34 28.34 0 01-3.79 7.85c-.19.26-.38.52-.58.78a10.19 10.19 0 01-1.86 1.88 3.85 3.85 0 01-1.38.68 2.52 2.52 0 01-1.68-.2A5.65 5.65 0 019.38 21.07c-.24-.24-.48-.48-.7-.74-.52-.57-.98-1.21-1.4-1.85-.76-1.17-1.43-2.39-2.03-3.64z"/></svg>`;
 
-/** A shields.io endpoint document; the badge itself is drawn by a shields server. Dark label, light value. */
-export function shield(metric: Metric, stats: Stats) {
-  return { schemaVersion: 1, label: METRICS[metric].label, message: METRICS[metric].say(METRICS[metric].amount(stats)), labelColor: "161618", color: "f4f4f5", logoSvg: PICK, cacheSeconds: 300 };
+/** Whether a colour given as 6 hex digits is light enough to need dark ink on it. */
+function light(hex: string | null): boolean {
+  if (!hex || !/^[0-9a-f]{6}$/i.test(hex)) return false;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6;
+}
+
+/**
+ * A shields.io endpoint document; the badge itself is drawn by a shields server. Dark label,
+ * light value. `labelColor` is the one the embed asks shields for: the icon turns dark on a light one.
+ */
+export function shield(metric: Metric, stats: Stats, labelColor: string | null = null) {
+  const icon = light(labelColor) ? PICK.replace('fill="#fff"', 'fill="#161618"') : PICK;
+  return { schemaVersion: 1, label: METRICS[metric].label, message: METRICS[metric].say(METRICS[metric].amount(stats)), labelColor: "161618", color: "f4f4f5", logoSvg: icon, cacheSeconds: 300 };
 }
 
 const LEVELS = [1800, 3600, 7200];

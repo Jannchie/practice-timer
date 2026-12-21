@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Make a badge or the calendar: choose what it shows and how it looks, see it, copy the code.
 // The preview loads the public address, so what shows here is what others see.
-import { RSegmented, RSelect } from "@roku-ui/vue";
+import { RColorField, RSegmented, RSelect } from "@roku-ui/vue";
 import { computed, ref } from "vue";
 import { me, METRIC_NAMES, METRICS, type Metric } from "../account.ts";
 import CopyField from "../components/CopyField.vue";
@@ -17,6 +17,9 @@ const kind = ref<"badge" | "calendar">("badge");
 const metric = ref<Metric>("week");
 const style = ref<(typeof STYLES)[number]>("flat");
 const label = ref("");
+// Empty: the badge's own colours, a dark label and a light value
+const labelColor = ref("");
+const valueColor = ref("");
 const lang = ref("en");
 // The address that did not draw: shields.jannchie.com cannot reach a local server
 const failed = ref("");
@@ -38,6 +41,8 @@ const url = computed(() =>
     ? `${base.value}/${metric.value}.svg${query([
         ["style", style.value, "flat"],
         ["label", label.value, ""],
+        ["label_color", labelColor.value.replace("#", ""), ""],
+        ["color", valueColor.value.replace("#", ""), ""],
       ])}`
     : `${base.value}/calendar.svg${query([["lang", lang.value, "en"]])}`,
 );
@@ -85,6 +90,16 @@ const html = computed(() => `<a href="${link}"><img src="${esc(url.value)}" alt=
             <span class="field__label">Label</span>
             <input v-model.trim="label" class="input" :placeholder="defaultLabel" maxlength="40" spellcheck="false">
           </label>
+          <div class="colors">
+            <div class="field">
+              <span class="field__label">Label colour</span>
+              <RColorField v-model="labelColor" label="Label colour" placeholder="#161618" />
+            </div>
+            <div class="field">
+              <span class="field__label">Value colour</span>
+              <RColorField v-model="valueColor" label="Value colour" placeholder="#f4f4f5" />
+            </div>
+          </div>
         </template>
 
         <div v-else class="field">
@@ -124,6 +139,12 @@ const html = computed(() => `<a href="${link}"><img src="${esc(url.value)}" alt=
   display: grid;
   gap: 0.875rem;
   padding: 1rem;
+}
+
+.colors {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
 }
 
 .embeds__out {

@@ -46,6 +46,9 @@ export default {
       const data = new URL(`/u/${badge[1]}/shield.json?metric=${badge[2]}`, url.origin);
       const render = new URL("/endpoint", SHIELDS);
       for (const [key, value] of url.searchParams) if (SHIELD_PARAMS.includes(key)) render.searchParams.set(key, value);
+      // The icon is drawn in the JSON, so it needs the label's colour to stay visible on it
+      const labelColor = url.searchParams.get("label_color");
+      if (labelColor) data.searchParams.set("label_color", labelColor);
       render.searchParams.set("url", data.href);
       return new Response(null, { status: 302, headers: { location: render.href, "cache-control": "public, max-age=300" } });
     }
@@ -59,7 +62,7 @@ export default {
       if (kind === "shield.json") {
         const metric = (url.searchParams.get("metric") ?? "week") as Metric;
         if (!(metric in METRICS)) return json({ error: `metric is one of ${Object.keys(METRICS).join(", ")}` }, 400);
-        return Response.json(shield(metric, stats), { headers: { "cache-control": cache } });
+        return Response.json(shield(metric, stats, url.searchParams.get("label_color")), { headers: { "cache-control": cache } });
       }
       return new Response(calendar(stats, handle, url.searchParams.get("lang") ?? "en"), {
         headers: { "content-type": "image/svg+xml; charset=utf-8", "cache-control": cache },
