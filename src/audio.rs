@@ -1,4 +1,4 @@
-//! Reads per-channel levels from an input device. Audio is never stored.
+//! Reads per-channel levels, and the audio of one channel, from an input device.
 
 use std::sync::mpsc::Sender;
 
@@ -9,8 +9,9 @@ use cpal::{FromSample, SampleFormat, SizedSample};
 pub const BLOCK_SECONDS: f64 = 0.1;
 
 pub enum Msg {
-    /// RMS level of every channel over one block, in dBFS
-    Levels { source: usize, db: Vec<f64> },
+    /// RMS level of every channel over one block, in dBFS, and the unfiltered
+    /// samples of the channel asked for
+    Levels { source: usize, db: Vec<f64>, samples: Vec<f32> },
     /// The stream failed, usually because the device was unplugged or reconfigured
     Error { source: usize, text: String },
 }
@@ -71,6 +72,9 @@ pub struct Meter {
     position: usize,
     frames: usize,
     block: usize,
+    /// The channel whose samples are passed on
+    keep: Option<usize>,
+    kept: Vec<f32>,
     tx: Sender<Msg>,
 }
 
@@ -78,11 +82,20 @@ impl Meter {
     /// `rate` is the sample rate, `block` the number of frames per report.
     pub fn new(source: usize, channels: usize, rate: f64, block: usize, tx: Sender<Msg>) -> Self {
         let filters = vec![Highpass::new(rate); channels];
-        Self { source, filters, sums: vec![0.0; channels], position: 0, frames: 0, block, tx }
+        Self { source, filters, sums: vec![0.0; channels], position: 0, frames: 0, block, keep: None, kept: Vec::new(), tx }
+    }
+
+    /// Passes on the samples of one channel along with the levels.
+    pub fn keeping(mut self, channel: Option<usize>) -> Self {
+        self.keep = channel;
+        self
     }
 
     pub fn push(&mut self, samples: impl Iterator<Item = f64>) {
         for sample in samples {
+            if self.keep == Some(self.position) {
+                self.kept.push(sample as f32);
+            }
             let sample = self.filters[self.position].run(sample);
             self.sums[self.position] += sample * sample;
             self.position += 1;
@@ -94,7 +107,8 @@ impl Meter {
             if self.frames == self.block {
                 let n = self.block as f64;
                 let db = self.sums.iter().map(|sum| 20.0 * (sum / n).sqrt().max(1e-9).log10()).collect();
-                let _ = self.tx.send(Msg::Levels { source: self.source, db });
+                let samples = std::mem::replace(&mut self.kept, Vec::with_capacity(self.block));
+                let _ = self.tx.send(Msg::Levels { source: self.source, db, samples });
                 self.sums.fill(0.0);
                 self.frames = 0;
             }
@@ -146,12 +160,19 @@ where
 }
 
 /// Starts reporting the levels of all channels of `device` to `tx`, tagged with
-/// `source`. Keep the returned stream alive; dropping it stops the capture.
-pub fn open_stream(device: &str, source: usize, tx: Sender<Msg>) -> Result<cpal::Stream, String> {
+/// `source`, and the samples of the channel `keep` (0-based). Keep the returned
+/// stream alive; dropping it stops the capture. Also returns the sample rate.
+pub fn open_stream(
+    device: &str,
+    source: usize,
+    keep: Option<usize>,
+    tx: Sender<Msg>,
+) -> Result<(cpal::Stream, u32), String> {
     let device = find_device(device)?;
     let supported = device.default_input_config().map_err(|e| e.to_string())?;
     let channels = supported.channels() as usize;
-    let rate = supported.sample_rate().0 as f64;
+    let sample_rate = supported.sample_rate().0;
+    let rate = sample_rate as f64;
     let block = (rate * BLOCK_SECONDS) as usize;
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
@@ -160,7 +181,7 @@ pub fn open_stream(device: &str, source: usize, tx: Sender<Msg>) -> Result<cpal:
     let on_error = move |e: cpal::StreamError| {
         let _ = error_tx.send(Msg::Error { source, text: e.to_string() });
     };
-    let meter = Meter::new(source, channels, rate, block, tx);
+    let meter = Meter::new(source, channels, rate, block, tx).keeping(keep);
 
     let stream = match format {
         SampleFormat::I8 => build::<i8>(&device, &config, meter, on_error),
@@ -178,7 +199,7 @@ pub fn open_stream(device: &str, source: usize, tx: Sender<Msg>) -> Result<cpal:
     .map_err(|e| e.to_string())?;
 
     stream.play().map_err(|e| e.to_string())?;
-    Ok(stream)
+    Ok((stream, sample_rate))
 }
 
 #[cfg(test)]
@@ -236,6 +257,15 @@ mod tests {
             assert!((block[0] + 3.01).abs() < 0.1, "{block:?}");
             assert!((block[1] + 23.01).abs() < 0.1, "{block:?}");
         }
+    }
+
+    #[test]
+    fn kept_samples_are_the_unfiltered_ones_of_one_channel() {
+        let (tx, rx) = channel();
+        let mut meter = Meter::new(0, 2, 44100.0, 3, tx).keeping(Some(1));
+        meter.push([9.0, 0.5, 9.0, 0.25, 9.0, -0.5, 9.0, 0.125].into_iter());
+        let Ok(Msg::Levels { samples, .. }) = rx.try_recv() else { panic!() };
+        assert_eq!(samples, vec![0.5, 0.25, -0.5]);
     }
 
     #[test]

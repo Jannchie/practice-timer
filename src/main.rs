@@ -14,7 +14,7 @@ use chrono::Local;
 use practice_timer::audio::{self, Msg};
 use practice_timer::detect::{self, ChannelStats, Detector};
 use practice_timer::store::{self, fmt, CLI_EXE, DAEMON_EXE, GUI_EXE};
-use practice_timer::{lang, share, tr, tray};
+use practice_timer::{backup, lang, share, take, tr, tray};
 use windows_sys::Win32::System::Console::GetConsoleProcessList;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -38,6 +38,7 @@ Guitar practice timer
   practice-timer install    install for this user and start at login
   practice-timer update     install the latest release
   practice-timer share      upload daily totals for badges and a calendar (`share off` stops)
+  practice-timer record     record the instrument while you play: `record on [folder]`, `record off`, `record upload <remote>`
   practice-timer uninstall  stop and remove the autostart entry (keeps your records)",
         "\
 吉他练习计时
@@ -49,6 +50,7 @@ Guitar practice timer
   practice-timer install    安装到当前用户，登录后自动在后台计时
   practice-timer update     更新到最新版本
   practice-timer share      上传每天的时长，生成徽章和日历（share off 关闭）
+  practice-timer record     弹奏时录下乐器的声音：record on [目录]、record off、record upload <远端>
   practice-timer uninstall  停止并取消自启动（保留练习记录）",
         "\
 ギター練習タイマー
@@ -60,6 +62,7 @@ Guitar practice timer
   practice-timer install    現在のユーザーにインストールし、ログイン時に起動
   practice-timer update     最新版に更新
   practice-timer share      日ごとの時間をアップロードしてバッジとカレンダーを作成（share off で停止）
+  practice-timer record     演奏中の音を録音：record on [フォルダー]、record off、record upload <リモート>
   practice-timer uninstall  停止して自動起動を解除（練習記録は残ります）"
     )
 }
@@ -81,6 +84,7 @@ fn main() {
         "share" if args.get(1).is_some_and(|a| a == "off") => cmd_share_off(&dir),
         "share" => cmd_share(&dir),
         "sync" => share::sync(&dir),
+        "record" => cmd_record(&dir, &args[1..]),
         "uninstall" => cmd_uninstall(),
         _ => {
             println!("practice-timer {VERSION}\n{}", usage());
@@ -197,6 +201,64 @@ fn cmd_stats(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Turns audio recording on or off or sets where recordings are uploaded to, and
+/// shows what is set. The daemon notices the change by itself.
+fn cmd_record(dir: &Path, args: &[String]) -> Result<()> {
+    let mut cfg = store::load_config(dir);
+    match args.first().map(String::as_str) {
+        None => {}
+        Some("on") => {
+            cfg.record = true;
+            if let Some(folder) = args.get(1) {
+                fs::create_dir_all(folder)?;
+                // The daemon has another working directory
+                cfg.recording_dir = Some(std::path::absolute(folder)?.to_string_lossy().into());
+            }
+        }
+        Some("off") => cfg.record = false,
+        Some("upload") if args.len() == 2 => {
+            cfg.recording_remote = match args[1].as_str() {
+                "off" => None,
+                remote => {
+                    backup::check(remote)?;
+                    Some(remote.to_string())
+                }
+            };
+        }
+        Some(_) => return Err("record on [folder] | off | upload <remote:bucket/folder> | upload off".into()),
+    }
+    if !args.is_empty() {
+        store::save_config(dir, &cfg)?;
+    }
+    let folder = take::folder(&cfg);
+    if cfg.record {
+        println!("{}", tr!(
+            format!("Recording is on: {}", folder.display()),
+            format!("录音已开启：{}", folder.display()),
+            format!("録音はオンです: {}", folder.display())
+        ));
+        // The folder itself may not exist before the first recording
+        if let Some(free) = folder.ancestors().find(|p| p.exists()).and_then(take::free_bytes) {
+            let free = free >> 30;
+            println!("{}", tr!(
+                format!("Free space: {free} GB"),
+                format!("剩余空间：{free} GB"),
+                format!("空き容量: {free} GB")
+            ));
+        }
+    } else {
+        println!("{}", tr!("Recording is off.", "录音已关闭。", "録音はオフです。"));
+    }
+    if let Some(remote) = &cfg.recording_remote {
+        println!("{}", tr!(
+            format!("Uploading to: {remote}"),
+            format!("上传到：{remote}"),
+            format!("アップロード先: {remote}")
+        ));
+    }
+    Ok(())
+}
+
 /// Collects levels per (device index, channel index) for `duration`, ignoring
 /// the first `skip` blocks of each device while it settles.
 fn collect(rx: &Receiver<Msg>, duration: Duration, skip: usize) -> HashMap<(usize, usize), Vec<f64>> {
@@ -205,7 +267,7 @@ fn collect(rx: &Receiver<Msg>, duration: Duration, skip: usize) -> HashMap<(usiz
     let mut seen: HashMap<usize, usize> = HashMap::new();
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         let Ok(msg) = rx.recv_timeout(left) else { break };
-        let Msg::Levels { source, db } = msg else { continue };
+        let Msg::Levels { source, db, .. } = msg else { continue };
         let count = seen.entry(source).or_insert(0);
         *count += 1;
         if *count <= skip {
@@ -224,10 +286,10 @@ fn cmd_setup(dir: &Path, assume_yes: bool) -> Result<()> {
     let mut cfg = store::load_config(dir);
     let devices = audio::input_devices()?;
     let (tx, rx) = channel();
-    let streams: Vec<cpal::Stream> = devices
+    let streams: Vec<_> = devices
         .iter()
         .enumerate()
-        .filter_map(|(i, (name, _))| audio::open_stream(name, i, tx.clone()).ok())
+        .filter_map(|(i, (name, _))| audio::open_stream(name, i, None, tx.clone()).ok())
         .collect();
     if streams.is_empty() {
         return Err(tr!("no input device could be opened", "没有可以打开的录音设备", "開ける入力デバイスがありません").into());
@@ -355,7 +417,7 @@ fn cmd_monitor(dir: &Path) -> Result<()> {
     let input = cfg.channel;
     let index = input.max(1) - 1;
     let (tx, rx) = channel();
-    let _stream = audio::open_stream(device, 0, tx)?;
+    let _stream = audio::open_stream(device, 0, None, tx)?;
     println!(
         "{}",
         tr!(

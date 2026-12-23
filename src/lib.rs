@@ -1,8 +1,11 @@
 pub mod audio;
+pub mod backup;
 pub mod detect;
 pub mod lang;
+pub mod mix;
 pub mod recorder;
 pub mod segment;
 pub mod share;
 pub mod store;
+pub mod take;
 pub mod tray;

@@ -51,6 +51,21 @@ pub struct Config {
     pub auto_update: bool,
     /// Upload token for the statistics site; `None` while sharing is off
     pub share_token: Option<String>,
+    /// Record the instrument to audio files while it is played
+    pub record: bool,
+    /// Folder for the recordings; `None` is `Music\Practice` in the user's folder
+    pub recording_dir: Option<String>,
+    /// Recordings without a mark are deleted after this many days; 0 keeps them
+    pub recording_days: u32,
+    /// Where rclone copies finished recordings to, such as "b2:bucket/practice"
+    pub recording_remote: Option<String>,
+}
+
+impl Config {
+    /// 0-based, as in the audio data
+    pub fn channel_index(&self) -> usize {
+        self.channel.max(1) - 1
+    }
 }
 
 impl Default for Config {
@@ -67,6 +82,10 @@ impl Default for Config {
             language: "auto".into(),
             auto_update: true,
             share_token: None,
+            record: false,
+            recording_dir: None,
+            recording_days: 0,
+            recording_remote: None,
         }
     }
 }
@@ -143,6 +162,11 @@ pub fn segments_with(dir: &Path, open: Option<(f64, f64)>) -> Vec<Span> {
     let mut segments = read_segments(&dir.join(LOG_FILE));
     segments.extend(open.map(|(start, end)| (to_local(start), to_local(end))));
     segments
+}
+
+/// All segments, with the last checkpoint of the one in progress.
+pub fn all_segments(dir: &Path) -> Vec<Span> {
+    segments_with(dir, read_open(&dir.join(OPEN_FILE)))
 }
 
 /// Joins logged segments that are at most `pause` seconds apart, so that short

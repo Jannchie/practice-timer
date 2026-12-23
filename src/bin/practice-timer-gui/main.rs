@@ -1,5 +1,8 @@
-//! The statistics window: a calendar and charts drawn by `gui.html`.
+//! The statistics window: a calendar and charts drawn by `gui.html`. With the
+//! argument `camera`, the window that records video.
 #![windows_subsystem = "windows"]
+
+mod camera;
 
 use std::path::Path;
 use std::ptr::null;
@@ -12,7 +15,7 @@ use tao::dpi::LogicalSize;
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop};
 use tao::platform::windows::WindowBuilderExtWindows;
-use tao::window::{Icon, Theme, WindowBuilder};
+use tao::window::{Icon, Theme, Window, WindowBuilder};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowW, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE,
 };
@@ -37,14 +40,14 @@ fn load(dir: &Path) -> Value {
     let cfg = store::load_config(dir);
     // It can be changed from the tray menu while the window is open
     lang::init(&cfg.language);
-    let segments = store::segments_with(dir, store::read_open(&dir.join(store::OPEN_FILE)));
+    let segments = store::all_segments(dir);
     page_data(&segments, cfg.pause_seconds, Local::now().date_naive())
 }
 
 /// Brings the window of an already running instance to the front.
-fn focus_existing() -> bool {
+fn focus_existing(class: &str) -> bool {
     unsafe {
-        let hwnd = FindWindowW(tray::wide(WINDOW_CLASS).as_ptr(), null());
+        let hwnd = FindWindowW(tray::wide(class).as_ptr(), null());
         if hwnd.is_null() {
             return false;
         }
@@ -63,29 +66,40 @@ fn icon() -> Option<Icon> {
     Icon::from_rgba(rgba, SIZE as u32, SIZE as u32).ok()
 }
 
+fn window(title: &str, class: &str, size: (f64, f64), min: (f64, f64)) -> WindowBuilder {
+    WindowBuilder::new()
+        .with_title(title)
+        .with_window_classname(class)
+        .with_window_icon(icon())
+        .with_inner_size(LogicalSize::new(size.0, size.1))
+        .with_min_inner_size(LogicalSize::new(min.0, min.1))
+}
+
+/// Matches the pages, so opening a window does not flash white in dark mode.
+fn background(window: &Window) -> (u8, u8, u8, u8) {
+    let level = if window.theme() == Theme::Dark { 0x19 } else { 0xff };
+    (level, level, level, 255)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if focus_existing() {
+    let is_camera = std::env::args().nth(1).as_deref() == Some("camera");
+    if focus_existing(if is_camera { camera::WINDOW_CLASS } else { WINDOW_CLASS }) {
         return Ok(());
     }
     let dir = store::data_dir();
     lang::init(&store::load_config(&dir).language);
+    if is_camera {
+        return camera::run(&dir);
+    }
 
     let event_loop = EventLoop::new();
-    let window = WindowBuilder::new()
-        .with_title(title())
-        .with_window_classname(WINDOW_CLASS)
-        .with_window_icon(icon())
-        .with_inner_size(LogicalSize::new(950.0, 680.0))
-        .with_min_inner_size(LogicalSize::new(950.0, 400.0))
-        .build(&event_loop)?;
+    let window = window(title(), WINDOW_CLASS, (950.0, 680.0), (950.0, 400.0)).build(&event_loop)?;
 
     let mut shown = load(&dir);
-    // Matches the page, so opening the window does not flash white in dark mode
-    let background = if window.theme() == Theme::Dark { 0x19 } else { 0xff };
     let mut context = WebContext::new(Some(dir.join("webview")));
     let webview = WebViewBuilder::new_with_web_context(&mut context)
-        .with_background_color((background, background, background, 255))
-        .with_html(include_str!("../gui.html").replace("__DATA__", &shown.to_string()))
+        .with_background_color(background(&window))
+        .with_html(include_str!("gui.html").replace("__DATA__", &shown.to_string()))
         .build(&window)?;
 
     event_loop.run(move |event, _, control_flow| match event {

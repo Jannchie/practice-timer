@@ -15,6 +15,7 @@ use crate::audio::{self, Msg, BLOCK_SECONDS};
 use crate::detect::Detector;
 use crate::segment::{Segmenter, MIN_ACTIVE_SECONDS};
 use crate::store::{self, Config};
+use crate::take::{Take, TakeRecorder};
 
 /// How often the segment in progress is written to the checkpoint file.
 const CHECKPOINT_SECONDS: f64 = 5.0;
@@ -35,6 +36,10 @@ pub struct Status {
     /// Incremented for every segment written to the log, so the tray knows
     /// when to re-read it
     pub log_version: u64,
+    /// The newest audio recording since the start, if any
+    pub take: Option<Take>,
+    /// Why the audio is not being recorded although it should be
+    pub record_error: Option<String>,
 }
 
 impl Status {
@@ -96,6 +101,7 @@ impl Recorder {
             open: self.seg.is_open(),
             current: self.seg.current(),
             log_version: self.log_version,
+            ..Status::default()
         }
     }
 
@@ -112,7 +118,7 @@ impl Recorder {
 /// Writes to the daemon log, skipping a message identical to the previous one
 /// so a missing device does not fill the file.
 struct DaemonLog {
-    path: PathBuf,
+    dir: PathBuf,
     last: String,
 }
 
@@ -122,12 +128,13 @@ impl DaemonLog {
             return;
         }
         self.last = text.to_string();
-        append_log(&self.path, text);
+        append_log(&self.dir, text);
     }
 }
 
-pub fn append_log(path: &Path, text: &str) {
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+/// Adds a line to the log of the program.
+pub fn append_log(dir: &Path, text: &str) {
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(dir.join(store::DAEMON_LOG_FILE)) {
         let _ = writeln!(f, "{} {text}", Local::now().format("%Y-%m-%d %H:%M:%S"));
     }
 }
@@ -150,8 +157,14 @@ fn wait(stop: &AtomicBool, seconds: u64) {
 /// is missing, and resumes on its own. Saves the segment in progress before
 /// returning.
 pub fn run(dir: &Path, shared: &Shared, stop: &AtomicBool) {
-    let mut log = DaemonLog { path: dir.join(store::DAEMON_LOG_FILE), last: String::new() };
+    let mut log = DaemonLog { dir: dir.to_path_buf(), last: String::new() };
     let stopped = || stop.load(Ordering::Relaxed);
+    let mut takes = TakeRecorder::new(dir);
+    let status = |rec: &Recorder, takes: &TakeRecorder, device_ok| Status {
+        take: takes.take.clone(),
+        record_error: takes.error.clone(),
+        ..rec.status(device_ok)
+    };
     let (tx, rx) = channel();
 
     while !stopped() {
@@ -162,16 +175,16 @@ pub fn run(dir: &Path, shared: &Shared, stop: &AtomicBool) {
             wait(stop, 2);
             continue;
         };
-        let channel_index = cfg.channel.max(1) - 1;
+        let channel_index = cfg.channel_index();
         let mut rec = Recorder::new(&cfg, dir);
         log.write(&format!("started {}: {device}, input {}", env!("CARGO_PKG_VERSION"), cfg.channel));
 
         while !stopped() {
-            let stream = match audio::open_stream(&device, 0, tx.clone()) {
+            let (stream, rate) = match audio::open_stream(&device, 0, Some(channel_index), tx.clone()) {
                 Ok(stream) => stream,
                 Err(e) => {
                     log.write(&format!("waiting for the device: {e}"));
-                    publish(shared, rec.status(false));
+                    publish(shared, status(&rec, &takes, false));
                     wait(stop, 5);
                     continue;
                 }
@@ -183,10 +196,16 @@ pub fn run(dir: &Path, shared: &Shared, stop: &AtomicBool) {
                     break None;
                 }
                 match rx.recv_timeout(Duration::from_secs(3)) {
-                    Ok(Msg::Levels { db, .. }) => match db.get(channel_index) {
+                    Ok(Msg::Levels { db, samples, .. }) => match db.get(channel_index) {
                         Some(&level) => {
-                            rec.on_level(store::now() - BLOCK_SECONDS, BLOCK_SECONDS, level);
-                            publish(shared, rec.status(true));
+                            let now = store::now();
+                            rec.on_level(now - BLOCK_SECONDS, BLOCK_SECONDS, level);
+                            let (open, valid) = (rec.seg.is_open(), rec.seg.current().is_some());
+                            takes.feed(now, rate, &samples, open, valid);
+                            if let Some(e) = &takes.error {
+                                log.write(&format!("cannot record audio: {e}"));
+                            }
+                            publish(shared, status(&rec, &takes, true));
                         }
                         None => break Some(format!("the device has only {} input(s)", db.len())),
                     },
@@ -195,7 +214,8 @@ pub fn run(dir: &Path, shared: &Shared, stop: &AtomicBool) {
                 }
             };
             rec.flush();
-            publish(shared, rec.status(false));
+            takes.finish(store::now());
+            publish(shared, status(&rec, &takes, false));
             drop(stream);
             while rx.try_recv().is_ok() {}
             if let Some(reason) = reason {

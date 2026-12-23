@@ -1,0 +1,223 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; --surface: #ffffff; --ink: #191919; --ink-2: #666666; --line: #d4d4d4; --rec: #c62828; }
+  @media (prefers-color-scheme: dark) {
+    :root { --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c; --line: #404040; --rec: #ef5350; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; padding: 16px; display: flex; flex-direction: column; gap: 12px;
+    background: var(--surface); color: var(--ink); user-select: none; cursor: default;
+    font: 13px/1.4 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  :lang(ja) body { font-family: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", sans-serif; }
+  video { flex: 1; min-height: 0; width: 100%; background: #000; border-radius: 4px; object-fit: contain; }
+  .bar { display: flex; gap: 12px; align-items: end; }
+  label { display: grid; gap: 4px; flex: 1; min-width: 0; color: var(--ink-2); }
+  select, button { font: inherit; height: 32px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink); }
+  select { width: 100%; padding: 0 6px; }
+  button { padding: 0 16px; min-width: 120px; }
+  button:not(:disabled):hover { background: color-mix(in srgb, var(--ink) 7%, var(--surface)); }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+  #status { min-height: 18px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recording #status, .failed #status { color: var(--rec); }
+</style>
+</head>
+<body>
+<video id="preview" autoplay muted playsinline></video>
+<div class="bar">
+  <label><span id="camera-label"></span><select id="camera"></select></label>
+  <label><span id="mic-label"></span><select id="mic"></select></label>
+  <button id="toggle" disabled></button>
+</div>
+<div id="status" role="status"></div>
+<script>
+const text = __DATA__;
+const $ = (id) => document.getElementById(id);
+const FORMATS = ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4;codecs=avc1.640028,opus", "video/mp4", "video/webm"];
+const NONE = "none";
+document.documentElement.lang = text.locale;
+$("camera-label").textContent = text.camera;
+$("mic-label").textContent = text.mic;
+$("toggle").textContent = text.start;
+
+let stream, guide, context, recorder;
+let opening = 0, closing = false;
+
+const show = (message, state = "") => { $("status").textContent = message; document.body.className = state; };
+const fail = (e) => show(e.message || e.name || String(e), "failed");
+
+async function post(path, body) {
+  const response = await fetch(path, { method: "POST", body });
+  const reply = await response.text();
+  if (!response.ok) throw new Error(reply);
+  return reply;
+}
+
+const release = (s) => s?.getTracks().forEach((track) => track.stop());
+
+/**
+ * The sound of the video: the microphone on the left, the guide on the right.
+ * See mix.rs.
+ */
+async function mixSound() {
+  const mic = stream.getAudioTracks()[0];
+  if (!mic && !guide) return [];
+  context = new AudioContext({ latencyHint: "interactive" });
+  await context.resume();
+  const merger = new ChannelMergerNode(context, { numberOfInputs: 2 });
+  const connect = (track, input) => {
+    // Everything in one channel, whichever of them carries the signal
+    const mono = new GainNode(context, { channelCount: 1, channelCountMode: "explicit" });
+    context.createMediaStreamSource(new MediaStream([track])).connect(mono).connect(merger, 0, input);
+  };
+  if (mic) connect(mic, 0);
+  if (guide) connect(guide.getAudioTracks()[0], 1);
+  const output = new MediaStreamAudioDestinationNode(context, { channelCount: 2 });
+  merger.connect(output);
+  return output.stream.getAudioTracks();
+}
+
+// The sound is compared and processed later, so it is taken as it is
+const rawAudio = (id) => ({ deviceId: { exact: id }, echoCancellation: false, noiseSuppression: false, autoGainControl: false });
+
+/** The input of the instrument, if the browser knows it. */
+async function openGuide() {
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const input = devices.find((d) => d.kind === "audioinput" && text.device && d.label.startsWith(text.device));
+  if (!input) return undefined;
+  return navigator.mediaDevices.getUserMedia({ audio: rawAudio(input.deviceId) }).catch(() => undefined);
+}
+
+/** Opens the chosen camera and microphone and shows the picture. */
+async function open() {
+  const turn = ++opening;
+  $("toggle").disabled = true;
+  release(stream);
+  stream = undefined;
+  try {
+    const camera = $("camera").value, mic = $("mic").value;
+    const video = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+    if (camera) video.deviceId = { exact: camera };
+    const audio = mic && mic !== NONE ? rawAudio(mic) : false;
+    const opened = await navigator.mediaDevices.getUserMedia({ video, audio });
+    if (turn !== opening) return release(opened);
+    stream = opened;
+    $("preview").srcObject = stream;
+    stream.getVideoTracks()[0].onended = () => { stop(); show(text.lost, "failed"); };
+    $("toggle").disabled = false;
+    show("");
+  } catch (e) {
+    if (turn === opening) fail(e);
+  }
+}
+
+function fill(select, devices, chosen, extra = []) {
+  select.replaceChildren(...devices.map((d) => new Option(d.label || d.deviceId, d.deviceId)), ...extra);
+  if ([...select.options].some((o) => o.value === chosen)) select.value = chosen;
+}
+
+async function setup() {
+  // Names are only given out once a device was allowed. Prefer the last one
+  // used, so that no other camera is turned on for this
+  const saved = localStorage.camera;
+  const video = saved ? { deviceId: { ideal: saved } } : true;
+  const first = await navigator.mediaDevices.getUserMedia({ video, audio: true })
+    .catch(() => navigator.mediaDevices.getUserMedia({ video })); // no microphone at all
+  const used = first.getVideoTracks()[0].getSettings();
+  release(first);
+  const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => !["default", "communications"].includes(d.deviceId));
+  const mics = devices.filter((d) => d.kind === "audioinput");
+  fill($("camera"), devices.filter((d) => d.kind === "videoinput"), used.deviceId);
+  // Without a choice so far: the microphone of the camera itself
+  const own = mics.find((d) => d.groupId === used.groupId);
+  fill($("mic"), mics, localStorage.mic ?? own?.deviceId ?? NONE, [new Option(text.noMic, NONE)]);
+  await open();
+}
+
+async function start() {
+  $("toggle").disabled = true;
+  try {
+    const mimeType = FORMATS.find((f) => MediaRecorder.isTypeSupported(f));
+    guide = await openGuide();
+    const sound = await mixSound();
+    const content = [mimeType.startsWith("video/mp4") ? "mp4" : "webm"];
+    if (stream.getAudioTracks().length) content.push("mic");
+    if (guide) content.push("guide");
+    await post("/start?" + content.join("&"));
+    const recorded = new MediaStream([...stream.getVideoTracks(), ...sound]);
+    recorder = new MediaRecorder(recorded, { mimeType, videoBitsPerSecond: 4_000_000, audioBitsPerSecond: 256_000 });
+    let writes = Promise.resolve();
+    let broken, clock, lock;
+    // One after the other, so that the parts stay in order
+    recorder.ondataavailable = ({ data }) => {
+      writes = writes.then(async () => {
+        if (!broken && data.size) await post("/chunk", await data.arrayBuffer());
+      }).catch((e) => { broken = e; stop(); });
+    };
+    recorder.onerror = ({ error }) => { broken = error; stop(); };
+    recorder.onstop = async () => {
+      const length = (performance.now() - began) / 1000;
+      clearInterval(clock);
+      $("toggle").disabled = true;
+      show(text.merging);
+      await writes;
+      const name = await post("/stop?" + length.toFixed(3)).catch((e) => { broken ??= e; });
+      recorder = undefined;
+      closeSound();
+      lock?.release().catch(() => {});
+      $("toggle").textContent = text.start;
+      $("camera").disabled = $("mic").disabled = false;
+      $("toggle").disabled = !stream?.active;
+      if (broken) fail(broken); else show(text.saved + name);
+      if (closing) post("/exit");
+    };
+    // Its start event comes up to half a second after what it records
+    const began = performance.now();
+    recorder.start(1000);
+    writes = writes.then(() => post("/began")).catch(() => {});
+    const tick = () => {
+      const s = Math.floor((performance.now() - began) / 1000), pad = (n) => String(n).padStart(2, "0");
+      show(`${text.recording} ${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`, "recording");
+    };
+    tick();
+    clock = setInterval(tick, 500);
+    $("toggle").textContent = text.stop;
+    $("camera").disabled = $("mic").disabled = true;
+    navigator.wakeLock?.request("screen").then((l) => { lock = l; }, () => {});
+  } catch (e) {
+    recorder = undefined;
+    closeSound();
+    post("/stop").catch(() => {});
+    fail(e);
+  }
+  $("toggle").disabled = false;
+}
+
+function closeSound() {
+  release(guide);
+  context?.close();
+  guide = context = undefined;
+}
+
+function stop() {
+  if (recorder && recorder.state !== "inactive") recorder.stop();
+}
+
+/** Called by the window before it closes, to save what is still in memory. */
+function closeWindow() {
+  closing = true;
+  if (recorder) stop(); else post("/exit");
+}
+
+$("toggle").onclick = () => (recorder ? stop() : start());
+$("camera").onchange = () => { localStorage.camera = $("camera").value; open(); };
+$("mic").onchange = () => { localStorage.mic = $("mic").value; open(); };
+setup().catch(fail);
+</script>
+</body>
+</html>

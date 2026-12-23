@@ -25,7 +25,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::recorder::{Shared, Status};
 use crate::store::{self, fmt};
-use crate::{lang, tr};
+use crate::{backup, lang, take, tr};
 
 const WINDOW_CLASS: &str = "GuitarPracticeTimerTray";
 const WM_TRAY: u32 = WM_APP + 1;
@@ -38,6 +38,10 @@ const ID_FOLDER: usize = 101;
 const ID_EXIT: usize = 102;
 const ID_SETUP: usize = 103;
 const ID_SHARE: usize = 104;
+const ID_RECORD: usize = 105;
+const ID_MARK: usize = 106;
+const ID_RECORDINGS: usize = 107;
+const ID_CAMERA: usize = 108;
 /// Plus the index into `LANGUAGES`
 const ID_LANGUAGE: usize = 200;
 
@@ -75,6 +79,10 @@ pub fn state_label(status: &Status, now: f64) -> &'static str {
         tr!("not set up", "未设置", "未設定")
     } else if !status.device_ok {
         tr!("audio device not found", "未找到声卡", "デバイスが見つかりません")
+    } else if status.record_error.is_some() {
+        tr!("cannot record audio", "无法录音", "録音できません")
+    } else if status.take.as_ref().is_some_and(|t| t.end.is_none()) {
+        tr!("recording", "录音中", "録音中")
     } else if status.playing(now) {
         tr!("playing", "弹奏中", "演奏中")
     } else {
@@ -296,6 +304,7 @@ fn show_menu() {
         return;
     };
 
+    let opened = store::now();
     let segments = store::segments_with(&dir, status.current);
     let cfg = store::load_config(&dir);
     let pause = cfg.pause_seconds;
@@ -332,6 +341,23 @@ fn show_menu() {
             let checked = if cfg.language == *value { MF_CHECKED } else { 0 };
             AppendMenuW(languages, MF_STRING | checked, ID_LANGUAGE + i, wide(name).as_ptr());
         }
+        let recording = CreatePopupMenu();
+        let add_recording = |flags: u32, id: usize, text: &str| {
+            AppendMenuW(recording, MF_STRING | flags, id, wide(text).as_ptr());
+        };
+        if let Some(e) = &status.record_error {
+            add_recording(MF_GRAYED, 0, e);
+        }
+        if let Some(e) = backup::error() {
+            add_recording(MF_GRAYED, 0, &tr!(format!("Upload failed: {e}"), format!("上传失败：{e}"), format!("アップロード失敗: {e}")));
+        }
+        let checked = if cfg.record { MF_CHECKED } else { 0 };
+        add_recording(checked, ID_RECORD, tr!("Record while playing", "弹奏时录音", "演奏中に録音"));
+        let marking = if status.take.is_some() { 0 } else { MF_GRAYED };
+        add_recording(marking, ID_MARK, tr!("Mark what I just played", "标记刚才弹的", "今の演奏に印を付ける"));
+        add_recording(0, ID_CAMERA, tr!("Record video…", "录像…", "録画…"));
+        add_recording(0, ID_RECORDINGS, tr!("Open recordings", "打开录音目录", "録音フォルダーを開く"));
+        add(MF_POPUP, recording as usize, tr!("Recording", "录制", "録音・録画"));
         add(MF_POPUP, languages as usize, tr!("Language", "语言", "言語"));
         add(MF_STRING, ID_SHARE, tr!("Share statistics…", "公开统计…", "統計を公開…"));
         add(MF_STRING, ID_FOLDER, tr!("Open data folder", "打开数据目录", "データフォルダーを開く"));
@@ -359,12 +385,30 @@ fn show_menu() {
         };
         match chosen as usize {
             ID_DETAILS => open(&dir.join(store::GUI_EXE), ""),
+            ID_CAMERA => open(&dir.join(store::GUI_EXE), "camera"),
             // The command-line tool keeps its console open when started this way
             ID_SETUP => open(&dir.join(store::CLI_EXE), "setup"),
             // Signed in: the site has the links; otherwise sign in from a console
             ID_SHARE if cfg.share_token.is_some() => crate::share::open(&format!("{}/me", crate::share::server())),
             ID_SHARE => open(&dir.join(store::CLI_EXE), "share"),
             ID_FOLDER => open(&dir, ""),
+            ID_RECORD => {
+                // The recorder looks at the config every few seconds
+                let mut cfg = store::load_config(&dir);
+                cfg.record = !cfg.record;
+                let _ = store::save_config(&dir, &cfg);
+            }
+            ID_MARK => {
+                if let Some(Err(e)) = status.take.as_ref().map(|t| take::mark(t, opened)) {
+                    let text = format!("could not write the mark: {e}");
+                    crate::recorder::append_log(&dir, &text);
+                }
+            }
+            ID_RECORDINGS => {
+                let folder = take::folder(&cfg);
+                let _ = std::fs::create_dir_all(&folder);
+                open(&folder, "");
+            }
             id if (ID_LANGUAGE..ID_LANGUAGE + LANGUAGES.len()).contains(&id) => {
                 // Read again: the setup wizard may have run while the menu was open
                 let mut cfg = store::load_config(&dir);

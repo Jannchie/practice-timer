@@ -8,7 +8,7 @@ practice-timer 是一个 Windows 托盘程序，通过监听声卡输入记录�
 
 <sub>图中为示例数据。</sub>
 
-底噪、切换拾音器、琴一直插着都不会计入时长。程序只测量电平，不保存音频。除非开启公开统计，否则只会访问 GitHub 检查更新。
+底噪、切换拾音器、琴一直插着都不会计入时长。程序只测量电平，除非开启录音，否则不保存音频。除非开启公开统计或上传，否则只会访问 GitHub 检查更新。
 
 ## 安装
 
@@ -37,7 +37,31 @@ tar.exe -xf practice-timer-windows-x64.zip
 | `practice-timer monitor` | 实时显示电平，以及是否判定为弹奏 |
 | `practice-timer update` | 立即更新到最新版本 |
 | `practice-timer share` | 公开每天的时长，见下文；`share off` 关闭并删除已上传的数据 |
+| `practice-timer record on [目录]` | 弹奏时录音，见下文；`record off` 关闭 |
+| `practice-timer record upload <远端>` | 通过 rclone 上传录制完成的文件，见下文；`record upload off` 关闭 |
 | `practice-timer uninstall` | 停止并移除自启动项，保留练习记录 |
+
+## 录音
+
+在托盘菜单中选择「录制 → 弹奏时录音」后，每段弹奏保存为一个单声道 24 bit FLAC 文件，位于 `音乐\Practice`（`Music\Practice`）。文件名包含录制时间与截至当时的累计练习小时数，例如 `2026-12-23_16-18-45_226h.flac`。文件内容为声卡输入的原始信号，从第一个音之前 3 秒开始，不含电脑上音箱模拟软件的声音，因此效果可以后期选择：将文件放入 DAW 音轨，再加载音箱模拟插件。
+
+48 kHz 下每小时约 300 MB。磁盘剩余空间不足 2 GB 时停止录音。「标记刚才弹的」将文件名与位置记录到同一目录的 `marks.csv`。未配置上传时，录音只保存在本机。
+
+### 录像
+
+「录制 → 录像…」打开带有摄像头预览与录制按钮的窗口，摄像头仅在该窗口打开期间启用。录像保存在同一目录，每小时约 3 GB，不会自动删除。
+
+安装 [ffmpeg](https://ffmpeg.org/) 后，录像保存为 1080p MOV 文件，包含两条音轨：无损 24 bit 的乐器干声，以及麦克风声音。两者均与画面同步，戴耳机弹奏时同样有效。在剪辑软件中为第一条音轨加载音箱模拟插件，并将第二条静音即可。干声另存为 `…_video.flac`。未安装 ffmpeg 时，MP4 与 FLAC 文件分开保存。
+
+### 上传到云端存储
+
+录音与录像可以在录制完成后立即上传到 Backblaze B2、S3 等服务。先用 `rclone config` 配置 [rclone](https://rclone.org/)，再指定远端与目录：
+
+```powershell
+practice-timer record upload b2:my-bucket/practice
+```
+
+远端文件只增不删。设置 `recording_days` 后，全部文件上传完成才会删除本地旧文件。
 
 ## 公开统计
 
@@ -59,6 +83,9 @@ tar.exe -xf practice-timer-windows-x64.zip
 | `pause_seconds` | `120` | 算作练习的最长停顿，对历史记录同样生效 |
 | `margin_db` | `12` | 高于底噪多少分贝视为有声音 |
 | `auto_update` | `true` | 每天检查新版本，在没有弹奏时安装 |
+| `recording_dir` | `null` | 录音目录；`null` 表示 `Music\Practice` |
+| `recording_days` | `0` | 录音保留天数，已标记、改名或移走的文件不会删除；`0` 表示全部保留 |
+| `recording_remote` | `null` | rclone 上传录音录像的目标位置 |
 
 练习记录保存在 `practice_log.csv`，每行一段。
 
