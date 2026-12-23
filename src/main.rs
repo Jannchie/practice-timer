@@ -748,9 +748,12 @@ fn kill(exe: &str) {
 
 /// Starts the daemon through ShellExecute so it does not inherit this
 /// process's output handles; otherwise a caller reading our output through a
-/// pipe would wait until the daemon exits.
+/// pipe would wait until the daemon exits. Explorer does the launching: as a
+/// child of this process, the daemon would be killed along with the app whose
+/// terminal ran the command, for example when that app updates itself.
 fn start_daemon(dir: &Path) -> Result<()> {
-    let code = tray::shell_open(&dir.join(DAEMON_EXE).to_string_lossy(), "", Some(dir));
+    let daemon = format!("\"{}\"", dir.join(DAEMON_EXE).display());
+    let code = tray::shell_open("explorer.exe", &daemon, Some(dir));
     if code <= 32 {
         return Err(tr!(
             format!("could not start the background timer (code {code})"),
